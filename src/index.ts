@@ -1,4 +1,5 @@
 import { createControlState, despawnCompanion, startControlServer } from './runtime/controlServer.js';
+import { waterActivityLog } from './diagnostics/WaterActivityLog.js';
 
 async function main() {
   const state = createControlState();
@@ -11,6 +12,7 @@ async function main() {
     } catch {
       /* ignore */
     }
+    await Promise.race([waterActivityLog.flush(), new Promise(resolve => setTimeout(resolve, 2000))]);
     process.exit(0);
   };
   process.on('SIGINT', () => {

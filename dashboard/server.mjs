@@ -11,6 +11,7 @@ import {
   stripAnsi
 } from './dockerApi.mjs';
 import { createUpdateManager } from './update.mjs';
+import { proxyWaterActivity } from './waterActivity.mjs';
 import {
   BACKEND_STARTING_MESSAGE,
   PROXY_STARTING_MESSAGE,
@@ -161,6 +162,20 @@ const server = http.createServer(async (request, response) => {
       const logs = await dockerLogs(service, tail);
       return json(response, 200, { service, logs });
     }
+    if (url.pathname === '/api/diagnostics/water' || url.pathname === '/api/diagnostics/water/export') {
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+        || (request.headers.origin && request.headers.origin !== url.origin)) {
+        return json(response, 403, { error: 'ローカルの管理画面から操作してください。' });
+      }
+      const download = url.pathname.endsWith('/export');
+      if (request.method === 'GET') return proxyWaterActivity(response, controlUrl, { download });
+      if (request.method === 'POST' && !download) {
+        const body = await readJson(request);
+        if (!['auto', 'on', 'off'].includes(body?.mode)) return json(response, 400, { error: 'invalid mode' });
+        return proxyWaterActivity(response, controlUrl, { mode: body.mode });
+      }
+      return json(response, 405, { error: 'method not allowed' });
+    }
     if (request.method === 'GET' && url.pathname === '/api/ms-login') {
       return json(response, 200, { ...msLogin, registeredAccount: await readRegisteredAccount() });
     }
@@ -191,6 +206,7 @@ const server = http.createServer(async (request, response) => {
     }
     json(response, 405, { error: 'method not allowed' });
   } catch (error) {
+    if (response.headersSent) { response.destroy(); return; }
     // A rejected value is the user's typo, not a broken dashboard: say so with
     // a 4xx so the form can show the message instead of "サーバーエラー".
     const status = Number(error?.status) >= 400 && Number(error?.status) < 600

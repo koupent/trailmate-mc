@@ -1,0 +1,135 @@
+/** Recorder smoke test on an isolated, real Java server. Not a gameplay acceptance test. */
+import { parseArgs } from 'node:util';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import mineflayer from 'mineflayer';
+import { bootHost } from '../src/host/BotHost.ts';
+import { DEFAULT_COMPANION } from '../src/config.ts';
+import { waterActivityLog } from '../src/diagnostics/WaterActivityLog.js';
+
+const { values } = parseArgs({ options: { jar: { type: 'string' }, eula: { type: 'string' }, output: { type: 'string' } } });
+if (!values.jar || !values.eula || !values.output) throw new Error('Required: --jar server.jar --eula accepted/eula.txt --output NEW_DIRECTORY');
+const eula = await readFile(values.eula, 'utf8');
+if (!/^\s*eula\s*=\s*true\s*$/m.test(eula)) throw new Error('An existing EULA acceptance is required.');
+const output = path.resolve(values.output); await mkdir(output);
+waterActivityLog.directory = path.join(output, 'rotated');
+waterActivityLog.setMode('auto');
+const working = await mkdtemp(path.join(tmpdir(), 'water-log-server-'));
+await writeFile(path.join(working, 'eula.txt'), eula);
+const port = await new Promise(resolve => {
+    const probe = createServer(); probe.listen(0, '127.0.0.1', () => {
+        const port = probe.address().port; probe.close(() => resolve(port));
+    });
+});
+await writeFile(path.join(working, 'server.properties'), [
+    'server-ip=127.0.0.1', `server-port=${port}`, 'online-mode=false', 'spawn-protection=0',
+    'level-type=minecraft:flat', 'generate-structures=false', 'difficulty=normal',
+    'view-distance=4', 'simulation-distance=4', 'max-players=3'
+].join('\n'));
+const server = spawn('java', ['-Xms512M', '-Xmx1G', '-jar', path.resolve(values.jar), 'nogui'], { cwd: working });
+let ready = false, exited = false, stopping = false, failure, owner, host;
+const serverLogs = [];
+for (const stream of [server.stdout, server.stderr]) {
+    stream.setEncoding('utf8'); stream.on('data', text => {
+        serverLogs.push(text); if (text.includes('Done (')) ready = true;
+    });
+}
+server.on('exit', () => { exited = true; if (!stopping) failure = new Error('Server exited early'); });
+server.on('error', error => { failure = error; });
+const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+async function until(predicate, timeout = 30000) {
+    const deadline = Date.now() + timeout;
+    while (!predicate()) {
+        if (failure) throw failure;
+        if (Date.now() > deadline) throw new Error('Reference server timed out');
+        await delay(100);
+    }
+}
+const command = text => server.stdin.write(`${text}\n`);
+let report;
+try {
+    await until(() => ready, 120000);
+    for (const text of ['gamerule doMobSpawning false', 'gamerule doDaylightCycle false', 'time set midnight',
+        'forceload add -16 -16 32 16', 'fill -3 62 -4 24 79 4 stone',
+        'fill 0 72 -3 20 79 3 water']) command(text);
+    owner = mineflayer.createBot({ host: '127.0.0.1', port, username: 'WaterLogOwner', auth: 'offline', version: '1.21.6' });
+    owner.on('error', error => { failure = error; });
+    await until(() => owner.entity && owner.game);
+    host = await bootHost({ host: '127.0.0.1', port, auth: 'offline', botName: 'WaterLogBot',
+        minecraft_version: '1.21.6', language: 'ja', chat_ingame: false,
+        companion: { ...DEFAULT_COMPANION,
+            chat: { ...DEFAULT_COMPANION.chat, enabled: false }, owner_work: { enabled: false },
+            eye_contact: { enabled: false },
+            reflexes: { ...DEFAULT_COMPANION.reflexes, torch_placing: false,
+                combat_learning: { ...DEFAULT_COMPANION.reflexes.combat_learning, enabled: false } } } });
+    host.bot.on('error', error => { failure = error; });
+    host.companion.manager.pause();
+    host.companion.ctx.ownerName = owner.username;
+    for (const text of ['give WaterLogBot minecraft:iron_sword', 'give WaterLogBot minecraft:cooked_beef 32',
+        'effect give WaterLogOwner minecraft:water_breathing infinite 0 true',
+        'tp WaterLogOwner 14.5 76 0.5', 'tp WaterLogBot 5.5 76 0.5']) command(text);
+    await delay(2500);
+    await host.bot.waitForChunksToLoad();
+    host.companion.manager.resume();
+    const started = Date.now();
+    let summoned = false, injectedDamage = false;
+    while (Date.now() - started < 30000 && !failure) {
+        const elapsed = Date.now() - started;
+        owner.setControlState('jump', owner.entity.position.y < 76);
+        if (elapsed > 4000 && !summoned) {
+            summoned = true;
+            const p = host.bot.entity.position;
+            host.waterActivity.event('verification_marker', { fixture: 'summon_drowned' });
+            command(`summon minecraft:drowned ${p.x + 1.3} ${p.y} ${p.z} {PersistenceRequired:1b}`);
+        }
+        if (elapsed > 10000 && !injectedDamage && host.bot.health > 3) {
+            injectedDamage = true;
+            // Explicit controlled damage checks event collection independently
+            // of the drowned's AI. It is labelled and never called natural damage.
+            host.waterActivity.event('verification_marker', { fixture: 'controlled_server_damage' });
+            command('damage WaterLogBot 2 minecraft:mob_attack by @e[type=minecraft:drowned,limit=1]');
+        }
+        await delay(100);
+    }
+    if (failure) throw failure;
+    host.waterActivity.close();
+    const text = await waterActivityLog.exportText();
+    await writeFile(path.join(output, 'water-activity.jsonl'), text);
+    const records = text.trim().split('\n').map(line => JSON.parse(line));
+    const samples = records.filter(record => record.event === 'sample');
+    const events = Object.fromEntries([...new Set(records.map(record => record.event))].map(event =>
+        [event, records.filter(record => record.event === event).length]));
+    assert.ok(samples.length >= 80, `too few live samples: ${samples.length}`);
+    assert.ok(samples.some(sample => sample.water.head && Number.isFinite(sample.oxygen)), 'actual server oxygen must be observed');
+    assert.ok(samples.some(sample => sample.nearby.some(entity => entity.name === 'drowned')), 'drowned must appear in observations');
+    assert.ok(samples.some(sample => typeof sample.controls.forward === 'boolean'));
+    assert.ok(events.health_loss > 0, 'server health loss must be captured');
+    assert.ok(events.server_vitals > 0, 'actual health packets must be captured');
+    assert.ok(events.damage_source > 0, 'server damage-source packet must be captured');
+    assert.ok(events.attack_attempt > 0, 'autonomous real attack calls must be observed');
+    assert.ok(events.control_change > 0, 'actual control writes must be observed');
+    assert.equal(waterActivityLog.dropped, 0);
+    assert.equal(waterActivityLog.error, null);
+    report = { recorderVerified: true, gameplayAccepted: false, minecraftVersion: '1.21.6', events,
+        samples: samples.length, serverDirectory: working, controlledDamage: injectedDamage,
+        note: 'Verifies collection, not swimming or combat correctness. Includes labelled controlled server damage.' };
+} catch (error) { failure = error; report = { recorderVerified: false, error: error.message, serverDirectory: working }; }
+finally {
+    stopping = true;
+    if (host) { clearInterval(host.companion?._interval); host.waterActivity?.close(); host.bot.quit(); }
+    owner?.quit();
+    if (!exited) {
+        command('stop');
+        const deadline = Date.now() + 15000;
+        while (!exited && Date.now() < deadline) await delay(100);
+        if (!exited) server.kill();
+    }
+    await writeFile(path.join(output, 'server.log'), serverLogs.join(''));
+    await writeFile(path.join(output, 'result.json'), JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(report, null, 2));
+}
+if (failure) process.exitCode = 1;

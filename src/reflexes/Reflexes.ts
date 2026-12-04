@@ -129,6 +129,24 @@ type TraceEntity = {
  * ビヘイビアツリー `combatTree` として実行され、ダッシュボードに表示される。
  */
 export class Reflexes {
+  /** Read-only diagnostic view; never changes target selection or controls. */
+  diagnosticSnapshot() {
+    const point = (value: any) => value ? { x: value.x, y: value.y, z: value.z } : null;
+    return {
+      selfDefense: this.config.self_defense,
+      selfPreservation: this.config.self_preservation,
+      controllingMovement: this.isControllingMovement,
+      fighting: this.fighting,
+      targetId: this.currentTarget?.id ?? null,
+      pvpTargetId: this.bot.pvp?.target?.id ?? null,
+      intent: this.step?.intent ? { ...this.step.intent } : null,
+      movement: this.step?.movement ?? null,
+      destination: point(this.step?.destination),
+      strikeTargetId: this.step?.strikeTarget?.id ?? null,
+      shieldRaised: this.shieldRaised,
+      preset: this.activePresetId
+    };
+  }
   private lastTorchAt = 0;
   private fighting = false;
   private mode: EscortMode = 'follow';

@@ -23,6 +23,7 @@ import {
   setMobHostility
 } from '../world/mobHostility.js';
 import { settingsSchema } from '../settings/companionSettings.js';
+import { waterActivityLog, WaterActivityLog } from '../diagnostics/WaterActivityLog.js';
 import { snapshotInventoryFill } from '../companion/utils/inventorySnapshot.js';
 import { companionMemory, COMPANION_MEMORY, DASHBOARD_MEMORY, isMinecraftPlayerName, normalizeMemoryNotes } from '../companion/memory.js';
 
@@ -50,16 +51,32 @@ export function createControlState(): ControlState {
 
 export function startControlServer(
   state: ControlState,
-  options: { port?: number; host?: string } = {}
+  options: { port?: number; host?: string; diagnostics?: WaterActivityLog } = {}
 ): http.Server {
   const port = Number(options.port ?? process.env.CONTROL_PORT ?? 8790);
   const bindHost = options.host ?? process.env.CONTROL_BIND ?? '127.0.0.1';
+  const diagnostics = options.diagnostics ?? waterActivityLog;
 
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
       if (request.method === 'GET' && url.pathname === '/health') {
         return json(response, 200, { ok: true });
+      }
+      if (url.pathname === '/diagnostics/water' && request.method === 'GET') {
+        return json(response, 200, diagnostics.status());
+      }
+      if (url.pathname === '/diagnostics/water' && request.method === 'POST') {
+        const body = (await readJson(request)) as { mode?: unknown };
+        if (!['auto', 'on', 'off'].includes(String(body?.mode))) return json(response, 400, { error: 'invalid mode' });
+        return json(response, 200, diagnostics.setMode(String(body.mode)));
+      }
+      if (url.pathname === '/diagnostics/water/export' && request.method === 'GET') {
+        const text = await diagnostics.exportText();
+        response.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8',
+          'content-disposition': 'attachment; filename="water-activity.jsonl"', 'cache-control': 'no-store' });
+        response.end(text);
+        return;
       }
       if (request.method === 'GET' && url.pathname === '/status') {
         return json(response, 200, buildStatus(state));
@@ -289,7 +306,8 @@ export function buildStatus(state: ControlState) {
       version: process.env.TRAILMATE_VERSION || 'dev',
       spawning: state.spawning,
       lastError: state.lastError,
-      botName: process.env.BOT_NAME || 'Trailmate'
+      botName: process.env.BOT_NAME || 'Trailmate',
+      waterActivity: waterActivityLog.status()
     };
   }
 
@@ -301,6 +319,7 @@ export function buildStatus(state: ControlState) {
 
   return {
     spawned: true,
+    waterActivity: waterActivityLog.status(),
     version: process.env.TRAILMATE_VERSION || 'dev',
     spawning: state.spawning,
     lastError: state.lastError,
@@ -474,6 +493,7 @@ function collectInventory(
 }
 
 function cleanupHost(host: TrailmateHost): void {
+  host.waterActivity?.close();
   try {
     host.reflexes?.flushLearning?.();
   } catch {

@@ -43,6 +43,7 @@ services:
       MC_AUTH: ${MC_AUTH:-offline}
       BOT_NAME: ${BOT_NAME:-Trailmate}
       COMBAT_TRACE: ${COMBAT_TRACE:-0}
+      WATER_ACTIVITY_TRACE: ${WATER_ACTIVITY_TRACE:-auto}
       CONTROL_PORT: ${CONTROL_PORT:-8790}
       CONTROL_BIND: 0.0.0.0
     volumes:
