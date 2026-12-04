@@ -1,5 +1,5 @@
 import { Vec3 } from 'vec3';
-import { AIR_SECONDS_PER_POINT, AIR_RESERVE_SECONDS, bodyInWater, headInWater, planWaterRoute, steerWaterRoute, waterNodeOpen } from './waterNavigation.js';
+import { AIR_SECONDS_PER_POINT, AIR_RESERVE_SECONDS, bodyInWater, headHasAir, headInWater, planWaterRoute, steerWaterRoute, waterNodeOpen } from './waterNavigation.js';
 import {
     movementControlsTowardBearing,
     threatBearingRad
@@ -286,7 +286,8 @@ export class HazardEscapeController {
      */
     _tickBreath(position) {
         const wet = bodyInWater(this.bot, position);
-        const submerged = isHeadInWater(this.bot, position);
+        const breathable = headHasAir(this.bot, position);
+        const submerged = wet && !breathable;
         const oxygen = this.bot.oxygenLevel;
         if (!wet) this._recoveringVitals = false;
         else if (!this._recoveringVitals) {
@@ -298,8 +299,8 @@ export class HazardEscapeController {
 
         // Record real breathable positions. A roof, unloaded chunk or solid
         // ceiling must never be mistaken for the surface.
-        if (!submerged && waterNodeOpen(this.bot, position)) this.lastBreathable = { ...position };
-        if (this._surfacing && !submerged && !this._recoveringVitals
+        if (breathable && waterNodeOpen(this.bot, position)) this.lastBreathable = { ...position };
+        if (this._surfacing && breathable && !this._recoveringVitals
             && (!Number.isFinite(oxygen) || oxygen >= RESUME_OXYGEN)) {
             this._release();
             this._airPlan = null;
@@ -318,9 +319,14 @@ export class HazardEscapeController {
             this._airProgressPos = { ...position }; this._airProgressAt = now;
         }
         if (!this._airPlan || (!this._surfacing && cell !== this._airCell)
-            || stalled || this._airPlan.points.some(point => !waterNodeOpen(this.bot, point))) {
+            || stalled || !headHasAir(this.bot, this._airPlan.target)
+            || this._airPlan.points.some(point => !waterNodeOpen(this.bot, point))) {
             this._airPlan = planWaterRoute(this.bot, { air: true });
             this._airCell = cell;
+            if (stalled) {
+                this._airProgressPos = { ...position };
+                this._airProgressAt = now;
+            }
             if (!this._airPlan && this.lastBreathable) {
                 this._airPlan = planWaterRoute(this.bot, { target: this.lastBreathable, range: 0 });
             }
@@ -346,7 +352,7 @@ export class HazardEscapeController {
             clearEscapeControls(this.bot);
             this.bot.setControlState?.('jump', submerged);
         }
-        this.airStatus = { phase: submerged ? 'returning' : 'recovering',
+        this.airStatus = { phase: breathable ? 'recovering' : 'returning', reason,
             target: this.target, availableSeconds: airSeconds,
             returnSeconds: this._airPlan?.seconds ?? null, reserveSeconds: AIR_RESERVE_SECONDS };
         return true;

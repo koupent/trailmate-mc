@@ -1,4 +1,4 @@
-import { bodyInWater, planWaterRoute, steerWaterRoute, clearWaterControls, headInWater, waterTravelSeconds, AIR_SECONDS_PER_POINT, AIR_RESERVE_SECONDS, waterNodeOpen } from './waterNavigation.js';
+import { bodyInWater, planWaterRoute, nextWaterWaypoint, steerWaterRoute, clearWaterControls, headInWater, headHasAir, waterTravelSeconds, AIR_SECONDS_PER_POINT, AIR_RESERVE_SECONDS, waterNodeOpen } from './waterNavigation.js';
 
 export const isInWater = bodyInWater;
 
@@ -53,15 +53,18 @@ export class SwimFollow {
         if ((!this.plan && (this.plannedAt == null || now - this.plannedAt >= 750))
             || invalid || stalled || urgent || reachedIntermediate || (ownerMoved && now - this.plannedAt >= 750)) {
             const scale = Math.min(1, 8 / Math.max(0.01, horizontal));
+            const approachBank = scale < 1 && ownerOnLand;
             const target = { x: position.x + (owner.position.x - position.x) * scale,
                 z: position.z + (owner.position.z - position.z) * scale,
-                y: Math.max(owner.position.y, position.y - 2) };
-            this.plan = planWaterRoute(bot, { target, range: Math.max(0, (scale < 1 ? 1 : range) - 0.5), maxNodes: 2000 });
+                y: approachBank ? position.y : Math.max(owner.position.y, position.y - 2) };
+            this.plan = planWaterRoute(bot, { target, range: Math.max(0, (scale < 1 ? 1 : range) - 0.5),
+                heightTolerance: approachBank ? 1.25 : 0.7, maxNodes: 2000 });
+            this.requestedTarget = target;
             this.plannedOwner = owner.position.clone(); this.plannedAt = now;
             if (stalled) { this.progress = position.clone(); this.progressAt = now; }
         }
         if (!this.plan) {
-            this.status = { phase: 'blocked' };
+            this.status = { phase: 'blocked', reason: 'no_route', requestedTarget: this.requestedTarget };
             // Let land A* handle distant approaches, but never continue a stale
             // pathfinder goal underwater when no safe body-sized path exists.
             clearWaterControls(bot);
@@ -71,25 +74,29 @@ export class SwimFollow {
         }
         // Before committing the next submerged step, verify an affordable way
         // back to air from that waypoint. Oxygen is reserved for the return trip.
-        const next = this.plan.points.find(p => position.distanceTo(p) > 0.4) ?? this.plan.target;
-        if (headInWater(bot, next)) {
+        const next = nextWaterWaypoint(this.plan, position);
+        if (!headHasAir(bot, next)) {
             const key = `${Math.floor(next.x)},${Math.floor(next.y)},${Math.floor(next.z)}`;
-            if (this.airKey !== key || now - (this.airAt ?? 0) > 750) {
+            if (this.airKey !== key || now - (this.airAt ?? 0) > 750
+                || (this.airRoute && !headHasAir(bot, this.airRoute.target))) {
                 this.airRoute = planWaterRoute(bot, { from: next, air: true });
                 this.airKey = key; this.airAt = now;
             }
             const escape = this.airRoute;
             const available = Math.max(0, (bot.oxygenLevel ?? (headInWater(bot) ? 0 : 20)) - 0.5) * AIR_SECONDS_PER_POINT;
             if (!escape || available < waterTravelSeconds(position, next) + escape.seconds + AIR_RESERVE_SECONDS + 1) {
-                this.status = { phase: 'holding', availableSeconds: available,
+                this.status = { phase: 'holding', reason: escape ? 'air_budget' : 'no_air_route',
+                    requestedTarget: this.requestedTarget, nextWaypoint: next, availableSeconds: available,
                     returnSeconds: escape?.seconds ?? null };
-                if (headInWater(bot)) ctx.hazardEscape?.requestAirReturn?.();
+                if (headInWater(bot) || (escape && Number.isFinite(bot.oxygenLevel) && bot.oxygenLevel < 20)) {
+                    ctx.hazardEscape?.requestAirReturn?.();
+                }
                 clearWaterControls(bot);
                 bot.setControlState?.('jump', headInWater(bot));
                 return true;
             }
         }
-        this.status = { phase: 'following' };
+        this.status = { phase: 'following', requestedTarget: this.requestedTarget, nextWaypoint: next };
         steerWaterRoute(bot, this.plan);
         return true;
     }

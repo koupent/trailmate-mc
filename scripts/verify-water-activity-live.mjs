@@ -1,5 +1,6 @@
-/** Recorder smoke test on an isolated, real Java server. Not a gameplay acceptance test. */
+/** Recorder smoke test and optional underwater follow cycle on a real Java server. */
 import { parseArgs } from 'node:util';
+import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -11,7 +12,9 @@ import { bootHost } from '../src/host/BotHost.ts';
 import { DEFAULT_COMPANION } from '../src/config.ts';
 import { waterActivityLog } from '../src/diagnostics/WaterActivityLog.js';
 
-const { values } = parseArgs({ options: { jar: { type: 'string' }, eula: { type: 'string' }, output: { type: 'string' } } });
+const { values } = parseArgs({ options: { jar: { type: 'string' }, eula: { type: 'string' }, output: { type: 'string' },
+    'follow-cycle': { type: 'boolean' } } });
+const followCycle = values['follow-cycle'];
 if (!values.jar || !values.eula || !values.output) throw new Error('Required: --jar server.jar --eula accepted/eula.txt --output NEW_DIRECTORY');
 const eula = await readFile(values.eula, 'utf8');
 if (!/^\s*eula\s*=\s*true\s*$/m.test(eula)) throw new Error('An existing EULA acceptance is required.');
@@ -74,19 +77,25 @@ try {
         'tp WaterLogOwner 14.5 76 0.5', 'tp WaterLogBot 5.5 76 0.5']) command(text);
     await delay(2500);
     await host.bot.waitForChunksToLoad();
+    if (followCycle) {
+        const atSurface = once(host.bot, 'forcedMove', { signal: AbortSignal.timeout(10000) });
+        command('tp WaterLogBot 11.5 79 0.5');
+        await atSurface;
+        host.waterActivity.event('verification_marker', { fixture: 'follow_cycle_start' });
+    }
     host.companion.manager.resume();
     const started = Date.now();
     let summoned = false, injectedDamage = false;
-    while (Date.now() - started < 30000 && !failure) {
+    while (Date.now() - started < (followCycle ? 55000 : 30000) && !failure) {
         const elapsed = Date.now() - started;
         owner.setControlState('jump', owner.entity.position.y < 76);
-        if (elapsed > 4000 && !summoned) {
+        if (!followCycle && elapsed > 4000 && !summoned) {
             summoned = true;
             const p = host.bot.entity.position;
             host.waterActivity.event('verification_marker', { fixture: 'summon_drowned' });
             command(`summon minecraft:drowned ${p.x + 1.3} ${p.y} ${p.z} {PersistenceRequired:1b}`);
         }
-        if (elapsed > 10000 && !injectedDamage && host.bot.health > 3) {
+        if (!followCycle && elapsed > 10000 && !injectedDamage && host.bot.health > 3) {
             injectedDamage = true;
             // Explicit controlled damage checks event collection independently
             // of the drowned's AI. It is labelled and never called natural damage.
@@ -100,23 +109,43 @@ try {
     const text = await waterActivityLog.exportText();
     await writeFile(path.join(output, 'water-activity.jsonl'), text);
     const records = text.trim().split('\n').map(line => JSON.parse(line));
-    const samples = records.filter(record => record.event === 'sample');
+    const startIndex = followCycle ? records.findIndex(record => record.fixture === 'follow_cycle_start') : 0;
+    assert.ok(startIndex >= 0, 'follow cycle start marker must be recorded');
+    const samples = records.slice(startIndex).filter(record => record.event === 'sample');
     const events = Object.fromEntries([...new Set(records.map(record => record.event))].map(event =>
         [event, records.filter(record => record.event === event).length]));
     assert.ok(samples.length >= 80, `too few live samples: ${samples.length}`);
     assert.ok(samples.some(sample => sample.water.head && Number.isFinite(sample.oxygen)), 'actual server oxygen must be observed');
-    assert.ok(samples.some(sample => sample.nearby.some(entity => entity.name === 'drowned')), 'drowned must appear in observations');
-    assert.ok(samples.some(sample => typeof sample.controls.forward === 'boolean'));
-    assert.ok(events.health_loss > 0, 'server health loss must be captured');
-    assert.ok(events.server_vitals > 0, 'actual health packets must be captured');
-    assert.ok(events.damage_source > 0, 'server damage-source packet must be captured');
-    assert.ok(events.attack_attempt > 0, 'autonomous real attack calls must be observed');
-    assert.ok(events.control_change > 0, 'actual control writes must be observed');
-    assert.equal(waterActivityLog.dropped, 0);
-    assert.equal(waterActivityLog.error, null);
-    report = { recorderVerified: true, gameplayAccepted: false, minecraftVersion: '1.21.6', events,
-        samples: samples.length, serverDirectory: working, controlledDamage: injectedDamage,
-        note: 'Verifies collection, not swimming or combat correctness. Includes labelled controlled server damage.' };
+    if (followCycle) {
+        const playerReached = sample => sample.water.head && sample.navigation?.phase === 'following'
+            && sample.ownerDistance <= 4 && Math.abs(sample.position.y - sample.owner.position.y) <= 1.2;
+        const dive = samples.findIndex(playerReached);
+        const returning = samples.findIndex((sample, index) => index > dive && sample.navigation?.phase === 'returning');
+        const recovery = samples.findIndex((sample, index) => index > returning && sample.navigation?.phase === 'recovering'
+            && !sample.water.head && sample.oxygen === 20);
+        const redive = samples.findIndex((sample, index) => index > recovery && playerReached(sample));
+        assert.ok(dive >= 0 && returning > dive && recovery > returning && redive > recovery,
+            `expected dive, return, recovery, re-dive: ${[dive, returning, recovery, redive]}`);
+        assert.equal(events.death ?? 0, 0);
+        assert.ok(samples.every(sample => sample.health === 20), 'air cycle must not cost health');
+        report = { followCycleVerified: true, minecraftVersion: '1.21.6', samples: samples.length, events,
+            stages: { dive: samples[dive].at, returning: samples[returning].at,
+                recovery: samples[recovery].at, redive: samples[redive].at },
+            minOxygen: Math.min(...samples.filter(sample => Number.isFinite(sample.oxygen)).map(sample => sample.oxygen)) };
+    } else {
+        assert.ok(samples.some(sample => sample.nearby.some(entity => entity.name === 'drowned')), 'drowned must appear in observations');
+        assert.ok(samples.some(sample => typeof sample.controls.forward === 'boolean'));
+        assert.ok(events.health_loss > 0, 'server health loss must be captured');
+        assert.ok(events.server_vitals > 0, 'actual health packets must be captured');
+        assert.ok(events.damage_source > 0, 'server damage-source packet must be captured');
+        assert.ok(events.attack_attempt > 0, 'autonomous real attack calls must be observed');
+        assert.ok(events.control_change > 0, 'actual control writes must be observed');
+        assert.equal(waterActivityLog.dropped, 0);
+        assert.equal(waterActivityLog.error, null);
+        report = { recorderVerified: true, gameplayAccepted: false, minecraftVersion: '1.21.6', events,
+            samples: samples.length, serverDirectory: working, controlledDamage: injectedDamage,
+            note: 'Verifies collection, not swimming or combat correctness. Includes labelled controlled server damage.' };
+    }
 } catch (error) { failure = error; report = { recorderVerified: false, error: error.message, serverDirectory: working }; }
 finally {
     stopping = true;
