@@ -72,6 +72,7 @@ export function bindPlayChat(api) {
   let editedPreset = null;
   let draggedPreset = null;
   let available = false;
+  let spawned = false;
   let pending = false;
   let polling = false;
   let revision = 0;
@@ -84,7 +85,7 @@ export function bindPlayChat(api) {
 
   function updateControls() {
     input.disabled = !available;
-    sender.disabled = !available;
+    sender.disabled = !spawned;
     const senderUnavailable = Boolean(selectedSender && !onlinePlayers.includes(selectedSender));
     byId('play-chat-sender-status').hidden = !available || !senderUnavailable;
     sendButton.disabled = !available || pending || (mode === 'message' && senderUnavailable);
@@ -381,7 +382,8 @@ export function bindPlayChat(api) {
   selectMode(mode);
   renderEntries([]);
   return function syncPlayChat(status) {
-    const connected = Boolean(status?.spawned && status.chatIngame);
+    spawned = Boolean(status?.spawned);
+    const connected = spawned && Boolean(status.chatIngame);
     if (connected !== available) {
       available = connected;
       revision++;

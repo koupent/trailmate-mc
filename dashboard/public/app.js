@@ -456,7 +456,8 @@ function renderStatus(status) {
       <div><dt>体力</dt><dd>${fmt(status.health)} / 20</dd></div>
       <div><dt>持ち物の使用枠</dt><dd>${fmt(status.inventoryUsedSlots)} / ${fmt(status.inventoryTotalSlots)}</dd></div>
     </dl>
-    <span class="muted play-owner">追従先 ${escapeHtml(status.ownerName || "未ロック")} · ${escapeHtml(dimensionLabel(status.dimension))} · ${escapeHtml(pos)}</span>
+    <div class="play-owner">追従先 <strong>${escapeHtml(status.ownerName || '未設定')}</strong></div>
+    <div class="muted play-owner">${escapeHtml(dimensionLabel(status.dimension))} · ${escapeHtml(pos)}</div>
     <div class="muted play-owner">満腹度 ${fmt(status.food)} / 20 · 酸素 ${fmt(status.oxygen)} / 20 · 実行中のBot版 ${escapeHtml(status.version || '取得できません')}</div>
     ${status.movement || status.waterNavigation ? `<details class="play-owner play-movement-details"${movementDetailsOpen ? ' open' : ''}><summary>移動の詳細</summary><dl class="props">
       ${status.movement ? `<dt>移動の更新</dt><dd>${status.movement.physicsEnabled ? '有効' : '無効'} · 最終更新 ${fmt(status.movement.physicsAgeMs)}ms前 · 座標送信 ${fmt(status.movement.positionPacketAgeMs)}ms前 · サーバー補正 ${fmt(status.movement.serverCorrections5s)}回/5秒</dd>` : ''}
@@ -683,7 +684,8 @@ async function runCommand(id) {
   if (!command) return;
   setMsg(commandMsg, `「${command.word}」を送信中…`);
   try {
-    await api('/api/command', { method: 'POST', body: JSON.stringify({ id }) });
+    const player = document.getElementById('play-chat-sender').value || undefined;
+    await api('/api/command', { method: 'POST', body: JSON.stringify({ id, player }) });
     setMsg(commandMsg, `「${command.word}」を指示しました`, 'ok');
     await refreshStatus();
   } catch (error) {
@@ -707,7 +709,7 @@ const memoryEdit = document.getElementById('memory-edit');
 const memorySave = document.getElementById('memory-save');
 const memoryCancel = document.getElementById('memory-cancel');
 const memoryFields = document.getElementById('memory-fields');
-const memoryNewTitle = document.getElementById('memory-new-title');
+const memoryAdd = document.getElementById('memory-add');
 const memoryTab = document.getElementById('play-memory-tab');
 const memoryUnread = document.getElementById('memory-unread');
 const memoryLabels = {
@@ -837,18 +839,40 @@ async function loadMemory({ background = false } = {}) {
 }
 
 memoryPlayer.addEventListener('change', () => {
+  chooseUnreadMemory = false;
   renderMemory();
   updateMemoryBadge();
 });
-function addMemoryField(player, field, value) {
-  const label = document.createElement('label');
-  const input = document.createElement('input');
-  input.name = field;
-  input.maxLength = 140;
-  input.value = value;
-  label.append(memoryFieldName(player, field), input);
-  memoryFields.append(label);
-  return input;
+function addMemoryField(player, field = '', value = '') {
+  const row = document.createElement('div');
+  row.className = 'memory-field';
+  row.dataset.field = field;
+  const title = document.createElement('input');
+  title.className = 'memory-field-title';
+  title.maxLength = 24;
+  title.value = field ? memoryFieldName(player, field) : '';
+  const text = document.createElement('input');
+  text.className = 'memory-field-text';
+  text.maxLength = 140;
+  text.value = value;
+  const titleLabel = document.createElement('label');
+  titleLabel.append('見出し', title);
+  const textLabel = document.createElement('label');
+  textLabel.append('内容', text);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = '削除';
+  remove.addEventListener('click', () => {
+    const next = row.nextElementSibling || row.previousElementSibling;
+    row.remove();
+    memoryAdd.disabled = false;
+    setMsg(memoryStatus, '');
+    (next?.querySelector('input') || memoryAdd).focus();
+  });
+  row.append(titleLabel, textLabel, remove);
+  memoryFields.append(row);
+  memoryAdd.disabled = memoryFields.children.length >= 32;
+  return title;
 }
 
 memoryEdit.addEventListener('click', () => {
@@ -856,41 +880,43 @@ memoryEdit.addEventListener('click', () => {
   if (!entry) return;
   syncText(document.getElementById('memory-edit-title'), memorySubjectName(entry.player) + 'の記憶を編集');
   memoryFields.replaceChildren();
-  memoryNewTitle.value = '';
-  memoryNewTitle.setCustomValidity('');
-  const fields = entry.player === '相棒' ? { nickname: '', ...entry.notes } : entry.notes;
-  for (const [field, value] of Object.entries(fields)) addMemoryField(entry.player, field, value);
+  for (const [field, value] of Object.entries(entry.notes)) addMemoryField(entry.player, field, value);
   memoryEmpty.hidden = true;
   memoryNotes.hidden = true;
   memoryForm.hidden = false;
   memoryPlayer.disabled = memoryEdit.disabled = true;
-  (memoryFields.querySelector('input') || memoryNewTitle).focus();
-});
-
-memoryNewTitle.addEventListener('input', () => memoryNewTitle.setCustomValidity(''));
-const memoryAdd = document.getElementById('memory-add');
-memoryNewTitle.addEventListener('keydown', event => {
-  if (event.key !== 'Enter' || event.isComposing) return;
-  event.preventDefault();
-  memoryAdd.click();
+  setMsg(memoryStatus, '');
+  (memoryFields.querySelector('input') || addMemoryField(entry.player)).focus();
 });
 memoryAdd.addEventListener('click', () => {
-  const title = memoryNewTitle.value.trim();
-  const field = Object.keys(memoryLabels).find(key => memoryFieldName(memoryPlayer.value, key) === title) || title;
-  const fields = [...memoryFields.querySelectorAll('input')];
-  const existing = fields.find(input => input.name === field);
-  if (existing) {
-    existing.focus();
-    return;
-  }
-  if (!/^[\p{L}\p{N} _・-]{1,24}$/u.test(field) || Object.hasOwn(Object.prototype, field) || fields.length >= 32) {
-    memoryNewTitle.setCustomValidity('使える文字で見出しを入力してください。メモは最大32項目です。');
-    memoryNewTitle.reportValidity();
-    return;
-  }
-  addMemoryField(memoryPlayer.value, field, '').focus();
-  memoryNewTitle.value = '';
+  addMemoryField(memoryPlayer.value).focus();
 });
+
+function readMemoryDraft(player) {
+  const notes = {};
+  const invalid = (input, message) => {
+    setMsg(memoryStatus, message, 'err');
+    input.focus();
+    return null;
+  };
+  for (const row of memoryFields.children) {
+    const titleInput = row.querySelector('.memory-field-title');
+    const textInput = row.querySelector('.memory-field-text');
+    const title = titleInput.value.trim();
+    const text = textInput.value.trim();
+    const savedField = row.dataset.field;
+    if (!savedField && !title && !text) continue;
+    const field = savedField && memoryFieldName(player, savedField) === title
+      ? savedField : Object.keys(memoryLabels).find(key => memoryFieldName(player, key) === title) || title;
+    if (!/^[\p{L}\p{N} _・-]{1,24}$/u.test(field) || Object.hasOwn(Object.prototype, field)) {
+      return invalid(titleInput, '見出しは24文字以内で、文字・数字・空白・「_」「・」「-」を使えます。');
+    }
+    if (Object.hasOwn(notes, field)) return invalid(titleInput, '同じ見出しのメモがあります。');
+    if (!text) return invalid(textInput, '内容を入力してください。消す場合は行の「削除」を押してください。');
+    notes[field] = text;
+  }
+  return notes;
+}
 
 function closeMemoryEditor() {
   memoryForm.hidden = true;
@@ -902,15 +928,21 @@ function closeMemoryEditor() {
 
 memoryCancel.addEventListener('click', () => {
   closeMemoryEditor();
+  setMsg(memoryStatus, '');
   void loadMemory();
+});
+memoryFields.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target.matches('input') && !event.isComposing) event.preventDefault();
 });
 memoryForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (memorySave.disabled) return;
   const index = memoryPlayers.findIndex(({ player }) => player === memoryPlayer.value);
   const { player, revision } = memoryPlayers[index];
-  const notes = Object.fromEntries(new FormData(memoryForm));
-  memorySave.disabled = memoryCancel.disabled = true;
+  const notes = readMemoryDraft(player);
+  if (!notes) return;
+  const controls = [...memoryForm.querySelectorAll('input, button')].filter(control => !control.disabled);
+  controls.forEach(control => { control.disabled = true; });
   try {
     const { entry } = await api('/api/memory', { method: 'PUT', body: JSON.stringify({ player, notes, revision }) });
     memoryWriteVersion++;
@@ -922,7 +954,7 @@ memoryForm.addEventListener('submit', async (event) => {
   } catch (error) {
     setMsg(memoryStatus, error.message, 'err');
   } finally {
-    memorySave.disabled = memoryCancel.disabled = false;
+    controls.forEach(control => { control.disabled = false; });
   }
 });
 

@@ -144,6 +144,7 @@ export function applyOwnerWorkRetreat(ctx) {
 
     const target = computeSharedWorkYieldTarget(workers, bot.entity.position, {
         ...clearance,
+        anchor: ctx.ownerEntity,
         isPathBlocked: (pos) => wouldPathPassNearPlayer(ctx, pos)
     });
     if (!target) {

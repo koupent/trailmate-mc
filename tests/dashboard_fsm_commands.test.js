@@ -6,6 +6,7 @@ import { layoutNodes, renderFsmSvg } from '../dashboard/public/fsmGraph.js';
 import { bundledFsmStates, stateLabel, stateNote } from '../dashboard/public/fsmLabels.js';
 import { renderBtTree } from '../dashboard/public/btTree.js';
 import { CompanionOrchestrator } from '../src/companion/stateMachine/CompanionOrchestrator.js';
+import { CompanionDialogue } from '../src/companion/CompanionDialogue.js';
 import {
   buildStatus,
   createControlState,
@@ -223,33 +224,49 @@ describe('dashboard chat commands', () => {
     );
   });
 
-  it('sends the chat word on behalf of the locked owner', () => {
-    const heard = [];
+  it('accepts dashboard commands through game chat handling and switches to the selected player', async (t) => {
     const state = createControlState();
-    state.host = /** @type {any} */ ({
-      companion: {
-        ctx: { ownerName: 'PlayerOne' },
-        dialogue: { isActionBusy: false },
-        manager: {
-          handlePlayerMessage: async (user, message) => {
-            heard.push([user, message]);
-            return true;
-          }
-        }
-      }
+    const sent = [];
+    const bot = { username: 'Bot', entity: {}, players: { Alex: {}, Steve: {} }, chat: text => sent.push(text) };
+    const ctx = { bot, config: {}, movement: { stop() {} }, ownerName: null };
+    const host = state.host = { bot, chat_ingame: true, chatEntries: [], companion: { ctx } };
+    const manager = host.companion.manager = new CompanionOrchestrator(ctx, host, []);
+    const dialogue = host.companion.dialogue = new CompanionDialogue(host, manager);
+    t.mock.method(dialogue, '_speakOutcome', async () => true);
+    t.mock.method(dialogue, '_buildSnapshot', () => ({}));
+    const action = t.mock.method(dialogue, '_applyAction', async () => {});
+    const server = startControlServer(state, { host: '127.0.0.1', port: 0 });
+    if (!server.listening) await once(server, 'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const run = (id, player) => fetch(`http://127.0.0.1:${server.address().port}/command`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, player })
     });
-    assert.deepEqual(runChatCommand(state, 'wait'), { ok: true });
-    assert.deepEqual(heard, [['PlayerOne', '待機']]);
-    assert.equal(runChatCommand(state, 'explode').ok, false);
+    await manager.handlePlayerMessage('Alex', '追従して', true);
+    assert.equal(ctx.ownerName, 'Alex');
+    assert.equal((await run('follow')).status, 409);
+    assert.equal((await run('follow', 'Absent')).status, 409);
+    assert.equal((await run('follow', 'steve')).status, 200);
+    assert.equal(ctx.ownerName, 'Steve');
+    assert.equal(await manager.handlePlayerMessage('Alex', '追従ってどうするの？', true), false);
+    assert.equal(ctx.ownerName, 'Steve');
+    assert.equal((await run('give_all_items', 'Steve')).status, 200);
+    assert.equal(action.mock.calls[0].arguments[0].owner, 'Steve');
+    assert.equal((await run('set_spawnpoint')).status, 200);
+    assert.equal(action.mock.calls[1].arguments[0].action, 'set_spawnpoint');
+    assert.equal((await run('wait')).status, 200);
+    assert.equal(manager.getCurrentModeId(), 'wait');
+    assert.equal((await run('explode')).status, 409);
+    assert.deepEqual(sent, ['[管理画面・Steve] 追従', '[管理画面・Steve] 全回収', '[管理画面] 拠点', '[管理画面] 待機']);
   });
 
-  it('refuses while parked or while a hand-over is running', () => {
-    assert.equal(runChatCommand(createControlState(), 'wait').ok, false);
+  it('refuses while parked or while a hand-over is running', async () => {
+    assert.equal((await runChatCommand(createControlState(), 'wait')).ok, false);
     const state = createControlState();
     state.host = /** @type {any} */ ({
+      bot: { entity: {} },
       companion: { ctx: {}, dialogue: { isActionBusy: true }, manager: { handlePlayerMessage: async () => true } }
     });
-    assert.equal(runChatCommand(state, 'follow').ok, false);
+    assert.equal((await runChatCommand(state, 'follow')).ok, false);
   });
 
   it('status carries the machine description', () => {

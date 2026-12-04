@@ -117,6 +117,7 @@ export function captureDeathState(ctx) {
         ctx.stuck.reset(pos);
     }
     // spawn時にRecovery所有権を有効化し、上限付きの緊急生存行動だけ割り込みを許す。
+    return pos ? ctx.deathRecovery.deathPos : null;
 }
 
 /**

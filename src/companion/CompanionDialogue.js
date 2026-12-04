@@ -139,12 +139,12 @@ export class CompanionDialogue {
      * @param {string} username
      * @param {string} message
      * @param {boolean} [publicChat]
+     * @param {() => void} [onAccepted]
      */
-    async handlePlayerMessage(username, message, publicChat = false) {
+    async handlePlayerMessage(username, message, publicChat = false, onAccepted) {
         if (this.agent.shut_up) return false;
         if (this._actionBusy || this._isItemTransferActive()) return false;
         const now = Date.now();
-        if (now - this.lastPlayerChatAt < this.config.player_reply_cooldown_ms) return false;
 
         const text = String(message || '').trim();
         if (!text) return false;
@@ -153,6 +153,7 @@ export class CompanionDialogue {
             const addressed = /^@([a-z0-9_]+)[\s:：]+(.+)$/is.exec(text);
             const botName = this.agent.bot?.username || this.agent.name;
             if (addressed && addressed[1].toLowerCase() === botName?.toLowerCase()) {
+                if (now - this.lastPlayerChatAt < this.config.player_reply_cooldown_ms) return false;
                 const question = addressed[2].trim().slice(0, 300);
                 return question ? this._replyToPlayer(username, question, now) : false;
             }
@@ -163,6 +164,7 @@ export class CompanionDialogue {
         if (!command) return false;
 
         this.lastPlayerChatAt = now;
+        onAccepted?.();
         await this._applyCommand(command);
         return true;
     }
@@ -597,7 +599,11 @@ export class CompanionDialogue {
         if (!this.enabled || this.agent.shut_up) return false;
         const fallback = tCommand(this.agent.language || 'ja', key, vars);
         if (!fallback || fallback === key) return false;
-        const line = (await this._composeLine(null, { event: key, eventDetail: fallback, required: true })) ?? fallback;
+        const coordinates = key === 'death_location' ? `(${vars.x}, ${vars.y}, ${vars.z})` : null;
+        const eventDetail = coordinates ? `${fallback} Copy the death coordinates ${coordinates} exactly.` : fallback;
+        const generated = await this._composeLine(null, { event: key, eventDetail, required: true });
+        const line = generated && (!coordinates || generated.replace(/\s/g, '').includes(coordinates.replace(/\s/g, '')))
+            ? generated : fallback;
         if (!this.enabled || this.agent.shut_up || !line) return false;
         await this._say(line);
         return true;
