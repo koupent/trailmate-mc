@@ -1427,6 +1427,27 @@ document.querySelectorAll('[data-log]').forEach((button) => {
 });
 refreshLogsBtn.addEventListener('click', () => void refreshLogs());
 
+const waterLogMode = document.getElementById('water-log-mode');
+const waterLogStatus = document.getElementById('water-log-status');
+async function refreshWaterLog() {
+  try {
+    const status = await api('/api/diagnostics/water');
+    if (document.activeElement !== waterLogMode) waterLogMode.value = status.mode;
+    const recording = status.activeSessions?.some(session => session.recording);
+    waterLogStatus.textContent = status.error || `${recording ? '記録中' : status.mode === 'off' ? '記録停止' : '水中活動を待機'} · 今回 ${status.records}件 · 未保存 ${status.dropped}件`;
+  } catch { waterLogStatus.textContent = '状態を取得できません。保存済みログはバックエンド復帰後にダウンロードできます。'; }
+}
+waterLogMode.addEventListener('change', async () => {
+  try {
+    await api('/api/diagnostics/water', { method: 'POST', body: JSON.stringify({ mode: waterLogMode.value }) });
+    await refreshWaterLog();
+  } catch (error) { waterLogStatus.textContent = error.message; }
+});
+document.getElementById('water-diagnostics').addEventListener('toggle', event => {
+  if (event.target.open) void refreshWaterLog();
+});
+setInterval(() => { if (document.getElementById('water-diagnostics').open) void refreshWaterLog(); }, 3000);
+
 /* ===== boot / polling ===== */
 async function boot() {
   await loadUiCopy();

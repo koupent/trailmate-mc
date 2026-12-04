@@ -57,3 +57,7 @@ Trailmate MC は Minecraft Java Edition のサーバーにもう一人のプレ�
 - [不具合や改善案を送る](https://github.com/koupent/trailmate-mc/issues)
 
 [MIT License](LICENSE) · [Mindcraft 由来部分のクレジット](NOTICE)
+
+### 水中の追従・被弾を調べる
+
+水中活動は自動で診断ログに保存されます。問題の再現後、管理画面の **設定 → 接続 → 水中活動の診断ログ → ログをダウンロード** で記録を保存できます。[記録内容・使い方・解析手順](docs/water-activity-logging.md)を参照してください。

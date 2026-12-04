@@ -213,6 +213,18 @@
                     <pre id="logs" class="mono logs">(ログなし)</pre>
                   </article>
                 </details>
+                <details class="play-maintenance" id="water-diagnostics"><summary>水中活動の診断ログ</summary>
+                  <article class="card">
+                    <h2 class="card-title">水中活動の記録</h2>
+                    <p>水中移動・追従・酸素・被弾・反撃を自動で記録します。問題が起きた後にログをダウンロードしてください。</p>
+                    <div class="row">
+                      <label>記録 <select id="water-log-mode"><option value="auto">水中で自動記録</option><option value="on">常時記録</option><option value="off">停止</option></select></label>
+                      <a class="button" href="/api/diagnostics/water/export" download="water-activity.jsonl">ログをダウンロード</a>
+                    </div>
+                    <p id="water-log-status" class="msg" aria-live="polite">状態を確認中</p>
+                    <p>水中活動の前後も最大30秒保存します。最大32MBで古い記録から入れ替わります。ログにはワールド内の座標が含まれます。</p>
+                  </article>
+                </details>
               </div>
               <div class="settings-panel" data-settings-panel="movement" hidden>
                 <div class="settings-fields" data-settings-fields="movement"></div>

@@ -10,6 +10,7 @@ import { Reflexes } from '../reflexes/Reflexes.js';
 import { setupAutoEat } from './autoEat.js';
 import { extractKickReason } from '../runtime/spawnErrors.js';
 import { installMovementPacketLimiter } from './movementPackets.js';
+import { WaterActivityRecorder } from '../diagnostics/WaterActivityRecorder.js';
 
 export type ChatEntry = { kind: 'companion' | 'message' | 'command'; text: string; at: number; player?: string };
 
@@ -24,6 +25,7 @@ export type TrailmateHost = {
   companion: any;
   reflexes: Reflexes | null;
   autoEatTree?: ReturnType<typeof setupAutoEat>;
+  waterActivity?: WaterActivityRecorder;
 };
 
 export function recordChat(host: TrailmateHost, kind: ChatEntry['kind'], text: string, player?: string): void {
@@ -81,6 +83,8 @@ export async function bootHost(config: AppConfig): Promise<TrailmateHost> {
     }
   };
 
+  host.waterActivity = new WaterActivityRecorder(host);
+
   await new Promise<void>((resolve, reject) => {
     let kickReason: string | null = null;
     const onSpawn = () => {
@@ -89,6 +93,7 @@ export async function bootHost(config: AppConfig): Promise<TrailmateHost> {
     };
     const onError = (err: Error) => {
       cleanup();
+      host.waterActivity?.close();
       reject(err);
     };
     const onKicked = (reason: unknown) => {
