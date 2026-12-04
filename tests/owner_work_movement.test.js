@@ -199,6 +199,25 @@ describe('ownerWorkMovement', () => {
         }
     });
 
+    it('uses the follow target as the anchor when yielding to a different player', () => {
+        const owner = { id: 7, position: { x: 9, y: 64, z: 0 }, yaw: 0 };
+        const worker = { id: 42, position: { x: 0, y: 64, z: 0 }, yaw: 0 };
+        const ctx = makeCtx({
+            ownerEntity: owner,
+            bot: {
+                entity: { id: 1, position: { x: 0, y: 64, z: -2 } },
+                players: { Steve: { entity: owner }, Other: { entity: worker } },
+                entities: { 7: owner, 42: worker }
+            }
+        });
+        seedPlayerWorkPhase(ctx, 42, OWNER_WORK_PHASES.deferring);
+        assert.equal(applyOwnerWorkRetreat(ctx), true);
+        const [target] = ctx.movement.goCalls;
+        assert.ok(target);
+        assert.ok(Math.hypot(target.x - owner.position.x, target.z - owner.position.z) <= 6.01);
+        assert.equal(isBotInOwnerFov(worker, target, 100), false);
+    });
+
     it('retreats laterally when the bot is ahead in the mining lane', () => {
         const owner = { id: 7, position: { x: 0, y: 64, z: 0 }, yaw: 0 };
         const chats = [];

@@ -33,6 +33,7 @@ export class FollowMode extends Mode {
         this._lastOwnerPos = null;
         /** @type {string|null} */
         this._lastOwnerDim = null;
+        this._lastOwnerName = null;
         /** True after reaching last-known pos while owner is still missing. */
         this._waitingAtLastKnown = false;
         /** Manual ladder / vine climb; pathfinder never moves vertically here. */
@@ -69,8 +70,14 @@ export class FollowMode extends Mode {
             ctx.movement.tickHoldWatchdog();
             if (yieldsOutsideMachine(ctx, 'follow')) {
                 const owner = ctx.ownerEntity;
-                if (owner) this._rememberOwner(ctx, owner);
+                if (owner && this._lastOwnerName === ctx.ownerName) this._rememberOwner(ctx, owner);
                 return FAILURE;
+            }
+            if (this._lastOwnerName && this._lastOwnerName !== ctx.ownerName) {
+                this._clearLastKnown();
+                this._swim.release(ctx);
+                this._climb.release(ctx);
+                ctx.movement.stop();
             }
             return await runTree(this.tree, ctx);
         } finally {
@@ -165,11 +172,13 @@ export class FollowMode extends Mode {
     _rememberOwner(ctx, owner) {
         const pos = owner.position;
         this._lastOwnerPos = { x: pos.x, y: pos.y, z: pos.z };
+        this._lastOwnerName = ctx.ownerName;
         this._lastOwnerDim = ctx.bot.game?.dimension ?? null;
     }
 
     _clearLastKnown() {
         this._lastOwnerPos = null;
+        this._lastOwnerName = null;
         this._lastOwnerDim = null;
         this._waitingAtLastKnown = false;
     }

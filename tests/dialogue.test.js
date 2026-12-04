@@ -16,13 +16,19 @@ import {
 } from '../src/companion/dialogueParse.js';
 import { tCommand } from '../src/i18n/index.js';
 import { CompanionDialogue } from '../src/companion/CompanionDialogue.js';
+import { runTree } from '../src/companion/behaviorTree/bt.js';
+import { createLifecycleTrees } from '../src/companion/stateMachine/lifecycleTrees.js';
 
 describe('commands', () => {
   const allowed = ['follow', 'wait'];
 
   it('detects official mode words only', () => {
     assert.equal(inferModeFromText('待機', allowed), 'wait');
+    assert.equal(inferModeFromText('ちょっと待機して', allowed), 'wait');
     assert.equal(inferModeFromText('追従', allowed), 'follow');
+    assert.equal(inferModeFromText('追従して', allowed), 'follow');
+    assert.equal(inferModeFromText('追従ってどうやる？', allowed), null);
+    assert.equal(inferModeFromText('追従しなくていい', allowed), null);
     assert.equal(inferModeFromText('待って', allowed), null);
     assert.equal(inferModeFromText('follow me', allowed), null);
   });
@@ -41,6 +47,7 @@ describe('commands', () => {
   it('detects 全回収 / 拠点', () => {
     assert.equal(inferActionFromText('全回収'), 'give_all_items');
     assert.equal(inferActionFromText('拠点'), 'set_spawnpoint');
+    assert.equal(inferActionFromText('拠点に帰ろう', allowed), null);
     assert.ok(ACTION_COMMANDS.length >= 2);
   });
 });
@@ -355,14 +362,6 @@ describe('rule commentary', () => {
 });
 
 describe('i18n command keys (#13)', () => {
-  it('embeds coordinates in death_return_start', () => {
-    const text = tCommand('ja', 'death_return_start', { x: 10, y: 64, z: -5 });
-    assert.match(text, /10/);
-    assert.match(text, /64/);
-    assert.match(text, /-5/);
-    assert.match(text, /死亡地点へ戻るね/);
-  });
-
   it('embeds coordinates in own_grave_found', () => {
     const text = tCommand('ja', 'own_grave_found', { x: 1, y: 2, z: 3 });
     assert.match(text, /自分のお墓を見つけたよ/);
@@ -575,6 +574,31 @@ describe('capability notices', () => {
     assert.equal(said.length, 3);
     assert.equal(said[0], tCommand('ja', 'chest_full'));
     assert.equal(said[1], tCommand('ja', 'chest_deposit_later'));
+  });
+
+  it('announces each death with captured block coordinates even if recovery is disabled', async (t) => {
+    const { dialogue, said, agent } = makeDialogue();
+    agent.companion = { dialogue };
+    agent.bot.entity = { position: { x: -4.1, y: 63.8, z: 120.4 } };
+    const ctx = { agent, bot: agent.bot, config: { death_return: { enabled: false } } };
+    const { death } = createLifecycleTrees();
+    const compose = t.mock.method(dialogue, '_composeLine', async (_snapshot, { eventDetail }) => {
+      return eventDetail.includes('(-5, 63, 120)')
+        ? 'あっ、(-5,63,120) でやられちゃった！'
+        : '別の座標 (0, 64, 0) でやられちゃった。';
+    });
+    await runTree(death, ctx);
+    agent.bot.entity.position = { x: 1, y: 64, z: 0 };
+    await runTree(death, ctx);
+    assert.equal(compose.mock.callCount(), 2);
+    assert.deepEqual(said, ['あっ、(-5,63,120) でやられちゃった！', tCommand('ja', 'death_location', { x: 1, y: 64, z: 0 })]);
+
+    agent.bot.entity.position = { x: 12.9, y: 63, z: -0.1 };
+    await runTree(death, ctx);
+    assert.equal(said.at(-1), tCommand('ja', 'death_location', { x: 12, y: 63, z: -1 }));
+    agent.bot.entity = null;
+    await runTree(death, ctx);
+    assert.equal(said.length, 3, 'does not reuse earlier coordinates when there is no current position');
   });
 
   it('stays quiet for an unknown key or a muted companion', async () => {

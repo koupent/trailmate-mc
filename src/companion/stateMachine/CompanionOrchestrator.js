@@ -74,8 +74,8 @@ export class CompanionOrchestrator {
                 return true;
             })
         ]);
-        this.incomingChatTree = action('呼びかけやチャットコマンドに応じる', ({ username, message, publicChat }) => (
-            agent.companion?.dialogue?.handlePlayerMessage(username, message, publicChat)
+        this.incomingChatTree = action('呼びかけやチャットコマンドに応じる', ({ username, message, publicChat, onAccepted }) => (
+            agent.companion?.dialogue?.handlePlayerMessage(username, message, publicChat, onAccepted)
         ));
         this.lifecycleTrees = createLifecycleTrees();
         this.root.active = true;
@@ -180,8 +180,8 @@ export class CompanionOrchestrator {
         return activity;
     }
 
-    async handlePlayerMessage(username, message, publicChat = false) {
-        return await runTree(this.incomingChatTree, { username, message, publicChat }) === SUCCESS;
+    async handlePlayerMessage(username, message, publicChat = false, onAccepted) {
+        return await runTree(this.incomingChatTree, { username, message, publicChat, onAccepted }) === SUCCESS;
     }
 
     /**

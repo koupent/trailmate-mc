@@ -153,7 +153,7 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === 'POST' && url.pathname === '/api/command') {
       const body = await readJson(request);
-      return proxyControl(response, '/command', 'POST', JSON.stringify({ id: body?.id }));
+      return proxyControl(response, '/command', 'POST', JSON.stringify({ id: body?.id, player: body?.player }));
     }
     if (request.method === 'GET' && url.pathname === '/api/logs') {
       const service = url.searchParams.get('service') || 'trailmate';

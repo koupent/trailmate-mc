@@ -117,6 +117,7 @@ export function computeWorkYieldTarget(worker, botPos, opts) {
  * @param {{
  *   distance: number,
  *   fovDegrees: number,
+ *   anchor?: { position: { x: number, y: number, z: number }, yaw?: number },
  *   isPathBlocked?: (target: { x: number, y: number, z: number }) => boolean
  * }} opts
  * @returns {{ x: number, y: number, z: number }|null}
@@ -135,7 +136,7 @@ export function computeSharedWorkYieldTarget(workers, botPos, opts) {
         candidates.push(candidate);
     };
 
-    for (const worker of activeWorkers) {
+    for (const worker of opts.anchor ? [opts.anchor] : activeWorkers) {
         for (const candidate of buildWorkYieldCandidates(worker, botPos, distance)) {
             addCandidate(candidate);
         }

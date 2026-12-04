@@ -128,8 +128,8 @@ export function startControlServer(
         return json(response, 200, { replied, entries: host.chatEntries });
       }
       if (request.method === 'POST' && url.pathname === '/command') {
-        const body = (await readJson(request)) as { id?: unknown };
-        const result = runChatCommand(state, String(body?.id ?? ''));
+        const body = (await readJson(request)) as { id?: unknown; player?: unknown };
+        const result = await runChatCommand(state, String(body?.id ?? ''), body?.player);
         return json(response, result.ok ? 200 : 409, result);
       }
       if (request.method === 'GET' && url.pathname === '/retention/catalog') {
@@ -358,27 +358,42 @@ export function listChatCommands(): ChatCommand[] {
 }
 
 /**
- * Run a chat command from the dashboard as if the locked owner had said it,
- * so a button and the chat word go through the exact same path.
- *
- * Not awaited: 全回収 walks the whole inventory over, which can take longer
- * than the dashboard is willing to hold a request open.
+ * Deliver the same chat word as a player would and acknowledge acceptance
+ * without waiting for the reply or the inventory handover to finish.
  */
-export function runChatCommand(
+export async function runChatCommand(
   state: ControlState,
-  id: string
-): { ok: boolean; error?: string } {
+  id: string,
+  player?: unknown
+): Promise<{ ok: boolean; error?: string }> {
   const command = listChatCommands().find((entry) => entry.id === id);
   if (!command) return { ok: false, error: `unknown command: ${id}` };
-  const companion = state.host?.companion;
+  const host = state.host;
+  const companion = host?.companion;
   const dialogue = companion?.dialogue;
-  if (!dialogue || !companion.manager?.handlePlayerMessage) return { ok: false, error: '相棒がスポーンしていません' };
+  if (!host?.bot.entity || !dialogue || !companion.manager?.handlePlayerMessage) return { ok: false, error: '相棒がスポーンしていません' };
   if (dialogue.isActionBusy) return { ok: false, error: '相棒が受け渡し中です' };
-  const owner = companion?.ctx?.ownerName || '';
-  void companion.manager.handlePlayerMessage(owner, command.word).catch((error: unknown) => {
-    console.error('[trailmate] dashboard command failed:', error);
+  const online = onlinePlayerNames(host);
+  const sender = player == null ? (online.length === 1 ? online[0] : undefined) : resolveOnlinePlayer(host, player);
+  if (player != null && !sender) return { ok: false, error: '選んだプレイヤーが見つかりません。送信者を選び直してください。' };
+  if (!sender && (id === 'follow' || id === 'give_all_items')) {
+    return { ok: false, error: '送信者で対象のプレイヤーを選んでください。' };
+  }
+  return new Promise((resolve) => {
+    const onAccepted = () => {
+      if (host.chat_ingame) {
+        host.bot.chat(sender ? `[管理画面・${sender}] ${command.word}` : `[管理画面] ${command.word}`);
+      }
+      recordChat(host, 'message', command.word, sender);
+      resolve({ ok: true });
+    };
+    void companion.manager.handlePlayerMessage(sender || DASHBOARD_MEMORY, command.word, true, onAccepted)
+      .then(() => resolve({ ok: false, error: '相棒は今この指示を受けられません。' }))
+      .catch((error: unknown) => {
+        console.error('[trailmate] dashboard command failed:', error);
+        resolve({ ok: false, error: '指示を処理できませんでした。' });
+      });
   });
-  return { ok: true };
 }
 
 /** Cheap to build, but rebuilt on every dashboard tab switch without this. */

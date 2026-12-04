@@ -258,6 +258,21 @@ describe('FollowMode merge follow', () => {
 });
 
 describe('FollowMode unified owner follow', () => {
+    it('drops the previous player goal and last known position when a new owner is selected', async () => {
+        const ctx = makeFollowCtx(new Vec3(0, 64, 0), new Vec3(8, 64, 0));
+        const mode = new FollowMode();
+        await mode.tick(ctx);
+        assert.equal(ctx.movement.calls.at(-1).entityId, 7);
+
+        ctx.ownerName = 'Alex';
+        ctx.ownerEntity = null;
+        await mode.tick(ctx);
+        assert.equal(ctx.movement.calls.at(-1).type, 'stop');
+        ctx.ownerEntity = { id: 12, position: new Vec3(-8, 64, 0), height: 1.8 };
+        await mode.tick(ctx);
+        assert.equal(ctx.movement.calls.at(-1).entityId, 12);
+        assert.equal(ctx.movement.calls.at(-1).skipped, false);
+    });
     it('uses the owner follow goal in a narrow corridor instead of a yaw-based anchor', async () => {
         const ownerPos = new Vec3(0, 64, 0);
         const botPos = new Vec3(0, 64, 3);

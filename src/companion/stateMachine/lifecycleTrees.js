@@ -20,23 +20,23 @@ export function createLifecycleTrees() {
                 .catch(() => console.warn('[companion] ready notice failed'));
             return true;
         }),
-        death: action('死亡地点を記録して操作を止める', (ctx) => {
-            captureDeathState(ctx);
-            const pos = ctx.deathRecovery.deathPos;
-            console.log('[companion] death recorded', pos
-                ? `at ${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`
-                : '(no position)');
+        death: action('死亡地点を記録して知らせる', (ctx) => {
+            const pos = captureDeathState(ctx);
+            if (pos && [pos.x, pos.y, pos.z].every(Number.isFinite)) {
+                const x = Math.floor(pos.x), y = Math.floor(pos.y), z = Math.floor(pos.z);
+                console.log('[companion] death recorded', `at ${x},${y},${z}`);
+                void ctx.agent.companion?.dialogue?.speakNotice('death_location', { x, y, z }, { cooldownMs: 0 })
+                    .catch(() => console.warn('[companion] death location notice failed'));
+            } else {
+                console.log('[companion] death recorded (no position)');
+            }
             return true;
         }),
         respawn: sequence('リスポーンの準備', [
-            action('死亡地点に戻る準備をして知らせる', (ctx) => {
+            action('死亡地点に戻る準備をする', (ctx) => {
                 if (ctx.bot.entity?.position) ctx.stuck?.reset?.(ctx.bot.entity.position);
                 if (beginDeathReturnAfterSpawn(ctx)) {
                     console.log('[companion] death return started after respawn');
-                    const { x, y, z } = ctx.deathRecovery.deathPos;
-                    void ctx.agent.companion?.dialogue?.speakNotice('death_return_start', {
-                        x: Math.floor(x), y: Math.floor(y), z: Math.floor(z)
-                    }).catch(() => console.warn('[companion] death return notice failed'));
                 }
                 return true;
             }),
