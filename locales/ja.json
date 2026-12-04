@@ -19,7 +19,7 @@
     "owner_locked": "{owner}、見つけた！ ついてくね。",
     "owner_locked_chase": "{owner}、待ってて！ すぐ追いつくよ。",
     "owner_locked_too_far": "{owner}、もうちょっと近くに来てくれる？",
-    "death_return_start": "死亡地点へ戻るね ({x}, {y}, {z})。",
+    "death_location": "うう、座標 ({x}, {y}, {z}) でやられちゃった…！",
     "own_grave_found": "自分のお墓を見つけたよ！ ({x}, {y}, {z})。",
     "boot_ready": "準備できたよ！ いっしょに行こっか？",
     "reply_unavailable": "ごめん、今はうまく返せないみたい。あとでもう一回声かけてくれたらうれしいな。",

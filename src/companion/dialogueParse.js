@@ -95,7 +95,7 @@ function patternFromKeywords(keywords) {
     const escaped = [...keywords]
         .sort((a, b) => b.length - a.length)
         .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    return new RegExp(escaped.join('|'), 'i');
+    return new RegExp(`^(?:ちょっと\\s*)?(?:${escaped.join('|')})(?:して(?:ね|ください)?|お願いします)?[。！!]*$`, 'i');
 }
 
 /**
