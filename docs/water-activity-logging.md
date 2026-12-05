@@ -76,4 +76,6 @@ node --import tsx scripts/compare-water-reference.mjs \
   data/water-reference/water-activity.jsonl data/water-reference/comparison.json
 ```
 
+ViaProxy 経由も比較するには、採取時に `--proxy-jar /path/ViaProxy.jar` を追加します。検証用プロキシとサーバーはローカルで起動します。
+
 再生するプレイヤーの位置には約250msの標本間隔があり、箱庭は最新の標本を次の標本まで保持します。時刻はマーカーからの経過時間を50ms単位に丸めて照合します。この比較の対象は既知の水槽での追従です。任意のワールドの地形や未観測の操作、敵AIはログから復元できません。差分は原因の候補を調べる資料で、全標本の一致を合格条件にはしていません。

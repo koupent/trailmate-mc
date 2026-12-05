@@ -125,6 +125,7 @@ function milestones(source) {
 }
 const report = {
     fixture: 'follow_cycle_start',
+    connection: start.connection ?? null,
     minecraftVersion: records.find(record => record.event === 'session' && record.session === start.session)?.minecraftVersion,
     samples: timeline.length,
     durationMs: timeline.at(-1).elapsedMs,
