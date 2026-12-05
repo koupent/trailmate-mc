@@ -8,6 +8,34 @@ const distance = point => Math.hypot(point.x - point.owner.x, point.z - point.ow
 const travel = points => points.slice(1).reduce((sum, point, index) => sum
     + Math.hypot(point.x - points[index].x, point.z - points[index].z), 0);
 
+it('closes a long horizontal gap in water when the owner is above reachable water depth', async () => {
+    const sim = new WaterSimulation('deep-dive', {
+        initialBotPosition: [2.5, 8.8, 0.5],
+        ownerMotion: () => ({ x: 19.5, y: 14, z: 0.5 })
+    });
+    await sim.step(240);
+    assert.ok(sim.bot.entity.position.x >= 10.5, 'the player height must not block the intermediate swim');
+    assert.equal(sim.drowningDamage, 0);
+});
+
+it('dives toward an owner directly beneath without drifting sideways, then repeats after taking air', async () => {
+    const sim = new WaterSimulation('deep-dive', {
+        initialBotPosition: [8.5, 8.8, 0.5],
+        ownerMotion: () => ({ x: 8.5, y: 6, z: 0.5 })
+    });
+    await sim.step(1000);
+    const nearOwnerDepth = point => point.state === 'normal' && Math.abs(point.y - point.owner.y) <= 0.8;
+    const dive = sim.trace.findIndex(nearOwnerDepth);
+    assert.ok(dive >= 0, 'must reach the owner depth');
+    assert.ok(sim.trace.slice(0, dive + 1).every(point => distance(point) < 0.6),
+        'must stay above the owner during a straight dive');
+    const refill = sim.trace.findIndex((point, index) => index > dive
+        && point.state === 'hazard_escape' && point.y >= 8.5 && point.oxygen >= 19);
+    assert.ok(refill > dive, 'must surface and refill');
+    assert.ok(sim.trace.slice(refill + 1).some(nearOwnerDepth), 'must return to owner depth');
+    assert.equal(sim.drowningDamage, 0);
+});
+
 for (const yaw of [0, Math.PI / 2, Math.PI]) {
     it(`tracks an affordable underwater owner through a reversal, yaw=${yaw}`, async () => {
         const sim = new WaterSimulation('shallow-two', {

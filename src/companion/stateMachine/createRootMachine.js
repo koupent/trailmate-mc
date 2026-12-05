@@ -20,6 +20,7 @@ import { PlantingBehavior } from './behaviors/PlantingBehavior.js';
 import { SafetyBehavior } from './behaviors/SafetyBehavior.js';
 import { AsyncTickBehavior } from './behaviors/AsyncTickBehavior.js';
 import { deathRecoveryInProgress } from '../deathRecovery.js';
+import { RESUME_OXYGEN } from '../movement/HazardEscape.js';
 import {
     DUTY_STATES,
     dutyStateOf,
@@ -219,7 +220,15 @@ function createSafetyStates(targets) {
     return [
         new SafetyBehavior(targets, 'hazard_escape', action(
             '危険なブロック・炎・水から抜け出す',
-            (ctx) => Boolean(ctx.hazardEscape?.tick?.())
+            (ctx) => {
+                if (!ctx.hazardEscape?.tick?.()) return false;
+                const air = ctx.hazardEscape.airStatus;
+                if (air?.phase === 'recovering' && air.reason === 'low-vitals'
+                    && ctx.bot.oxygenLevel >= RESUME_OXYGEN) {
+                    targets.agent?.reflexes?.defendAtSurface?.();
+                }
+                return true;
+            }
         )),
         // A second-seat passenger must not issue pathfinder, combat, or
         // vehicle inputs. Invalid seat ownership requests a clean dismount.

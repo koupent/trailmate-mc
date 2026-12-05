@@ -241,6 +241,24 @@ const CONFIG: ReflexConfig = {
   }
 };
 
+it('can strike a nearby hostile during surface recovery without changing swim controls', () => {
+  const drowned = makeEntity('drowned', 'hostile', 2, 64, 0);
+  const { bot } = makeBot({ hostiles: [drowned] });
+  const client = new EventEmitter();
+  Object.assign(bot, { _client: client });
+  const reflexes = new Reflexes(bot as any, CONFIG, 0);
+  bot.setControlState('jump', true);
+  reflexes.defendAtSurface();
+  assert.equal(bot._stats().attackCount, 0);
+  bot.health = 6;
+  bot.emit('health');
+  client.emit('damage_event', { entityId: bot.entity.id, sourceCauseId: drowned.id + 1 });
+  reflexes.defendAtSurface();
+  reflexes.defendAtSurface();
+  assert.equal(bot._stats().attackCount, 1);
+  assert.equal(bot.getControlState('jump'), true);
+});
+
 function makeMovement() {
   const followed: any[] = [];
   const destinations: Array<{ x: number; y: number; z: number }> = [];

@@ -17,6 +17,13 @@ export function headInWater(bot, position = bot.entity?.position) {
     return isPassableLiquid(blockAt(bot, position.x, position.y + eye, position.z));
 }
 
+export function headHasAir(bot, position = bot.entity?.position) {
+    if (!position || typeof bot.blockAt !== 'function') return false;
+    const eye = bot.entity?.eyeHeight ?? 1.62;
+    const block = blockAt(bot, position.x, position.y + eye, position.z);
+    return Boolean(block && isPassableBlock(block) && !isPassableLiquid(block));
+}
+
 export function bodyInWater(bot, position = bot.entity?.position) {
     return Boolean(position && typeof bot.blockAt === 'function' && (
         isPassableLiquid(blockAt(bot, position.x, position.y + 0.1, position.z))
@@ -50,7 +57,8 @@ const timeBetween = waterTravelSeconds;
  * Air goals must actually be breathable and supported by water or solid ground.
  * Paths store waypoints, rather than steering through ceilings toward an endpoint.
  */
-export function planWaterRoute(bot, { from = bot.entity.position, target = null, air = false, range = 0, maxNodes = 7000 } = {}) {
+export function planWaterRoute(bot, { from = bot.entity.position, target = null, air = false, range = 0,
+    heightTolerance = 0.7, maxNodes = 7000 } = {}) {
     if (typeof bot.blockAt !== 'function') return null;
     const origin = new Vec3(Math.floor(from.x), Math.floor(from.y), Math.floor(from.z));
     // Fractional submerged player feet may be inside the bottom voxel. Use the
@@ -58,14 +66,14 @@ export function planWaterRoute(bot, { from = bot.entity.position, target = null,
     if (!waterNodeOpen(bot, center(origin))) origin.y = Math.ceil(from.y);
     if (!waterNodeOpen(bot, center(origin))) return null;
     const goal = p => air
-        ? !headInWater(bot, center(p)) && (bodyInWater(bot, center(p)) || supported(bot, center(p)))
+        ? headHasAir(bot, center(p)) && (bodyInWater(bot, center(p)) || supported(bot, center(p)))
         : Math.hypot(p.x + 0.5 - target.x, p.z + 0.5 - target.z) <= range + 0.5
-            && Math.abs(p.y - target.y) <= 0.7
+            && Math.abs(p.y - target.y) <= heightTolerance
             && (bodyInWater(bot, center(p)) || supported(bot, center(p)));
     const heuristic = p => !target ? 0 : Math.max(
         Math.max(0, Math.hypot(p.x + 0.5 - target.x, p.z + 0.5 - target.z) - range) / WATER_SPEED.horizontal,
-        Math.max(0, target.y - p.y - 0.7) / WATER_SPEED.up,
-        Math.max(0, p.y - target.y - 0.7) / WATER_SPEED.down);
+        Math.max(0, target.y - p.y - heightTolerance) / WATER_SPEED.up,
+        Math.max(0, p.y - target.y - heightTolerance) / WATER_SPEED.down);
     const records = new Map();
     if (air) {
         const points = [];
@@ -111,7 +119,10 @@ export function planWaterRoute(bot, { from = bot.entity.position, target = null,
             if (!wet && !supported(bot, c) && !currentWet) continue;
             if (dy > 0 && !currentWet && !supported(bot, center(node.p))) continue;
             if (dy < 0 && !wet) continue;
-            const cost = node.cost + timeBetween(center(node.p), c);
+            // Equally fast vertical and diagonal moves are common underwater.
+            // Break ties toward less horizontal travel to avoid drifting away
+            // from the player during a dive or resurfacing.
+            const cost = node.cost + timeBetween(center(node.p), c) + (dx || dz ? 0.05 : 0);
             const old = records.get(key(p));
             if (old && old.cost <= cost) continue;
             // Old entries stay in the heap but are marked closed when replaced.
@@ -156,14 +167,18 @@ export function clearWaterControls(bot) {
 /** Follow each waypoint, with jump serving as the upward swim input.
  * One-block shoreline climbs need upward and forward inputs together.
  */
-export function steerWaterRoute(bot, plan) {
-    const p = bot.entity.position;
+export function nextWaterWaypoint(plan, p) {
     while (plan.points.length > 1) {
         const next = plan.points[0];
         if (Math.hypot(next.x - p.x, next.z - p.z) > 0.38 || Math.abs(next.y - p.y) > 0.4) break;
         plan.points.shift();
     }
-    const next = plan.points[0] ?? plan.target;
+    return plan.points[0] ?? plan.target;
+}
+
+export function steerWaterRoute(bot, plan) {
+    const p = bot.entity.position;
+    const next = nextWaterWaypoint(plan, p);
     const horizontal = Math.hypot(next.x - p.x, next.z - p.z);
     const controls = movementControlsTowardBearing(threatBearingRad(p, next), bot.entity.yaw ?? 0, 0.15);
     for (const name of ['forward', 'back', 'left', 'right']) bot.setControlState?.(name, horizontal > 0.15 && controls[name]);
