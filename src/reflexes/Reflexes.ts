@@ -175,6 +175,7 @@ export class Reflexes {
   /** 被弾後の短時間は自己防衛を強制する。 */
   private recentDamageUntil = 0;
   private lastDamageAt = 0;
+  private surfaceAttacker: { id: number; at: number } | null = null;
   /** 対象が一瞬消えても、戦闘が移動・視線所有権を短時間維持する。 */
   private combatControlUntil = 0;
   private lastCombatLookAt = 0;
@@ -239,6 +240,10 @@ export class Reflexes {
       exploreDamageAbort: learning.explore_damage_abort
     });
     (bot as any).on?.('health', () => this.onHealthChanged());
+    bot._client?.on?.('damage_event', (packet: { entityId: number; sourceCauseId: number }) => {
+      if (packet.entityId !== bot.entity?.id) return;
+      this.surfaceAttacker = packet.sourceCauseId > 0 ? { id: packet.sourceCauseId - 1, at: Date.now() } : null;
+    });
     (bot as any).on?.('entityUpdate', (entity: any) => {
       if (entity?.name !== 'creeper') return;
       if (!isCreeperIgnited(entity)) this.creeperFuseStarts.set(entity, null);
@@ -270,6 +275,7 @@ export class Reflexes {
       this.onEntityGone(entity);
     });
     (bot as any).on?.('death', () => {
+      this.surfaceAttacker = null;
       this.episodeTracker.markDied();
       this.traceOutcome('bot_death', this.currentTarget);
       this.finishEpisode();
@@ -717,10 +723,24 @@ export class Reflexes {
   /** 判断が選んだ敵を、攻撃間隔を守って殴る。 */
   private strikeStepTarget(): boolean {
     const target = this.entityById(this.step?.strikeTarget?.id);
-    if (!target) return true;
+    if (target) this.strike(target);
+    return true;
+  }
+
+  /** The water recovery controller retains movement while we repel a close attacker. */
+  defendAtSurface(): void {
+    const attacker = this.surfaceAttacker;
+    if (!this.config.self_defense || !attacker || Date.now() - attacker.at > 2500 || !this.bot.entity) return;
+    const target = this.entityById(attacker.id);
+    if (target?.position && target.isValid !== false && target.name !== 'creeper' && isHostile(target)
+      && this.bot.entity.position.distanceTo(target.position) <= 3
+      && hasLineOfSight(this.bot, target)) this.strike(target);
+  }
+
+  private strike(target: any): void {
     const now = Date.now();
     const gap = target.name === 'creeper' ? CREEPER_STRIKE_GAP_MS : MELEE_STRIKE_GAP_MS;
-    if (now - this.lastStrikeAt < gap) return true;
+    if (now - this.lastStrikeAt < gap) return;
     this.lastStrikeAt = now;
     this.lowerShield();
     try {
@@ -730,7 +750,6 @@ export class Reflexes {
     } catch {
       /* 失敗は無視する */
     }
-    return true;
   }
 
   /**

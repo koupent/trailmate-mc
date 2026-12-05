@@ -53,12 +53,14 @@ export class SwimFollow {
         if ((!this.plan && (this.plannedAt == null || now - this.plannedAt >= 750))
             || invalid || stalled || urgent || reachedIntermediate || (ownerMoved && now - this.plannedAt >= 750)) {
             const scale = Math.min(1, 8 / Math.max(0.01, horizontal));
-            const approachBank = scale < 1 && ownerOnLand;
+            // The visible player may be high above this entire water column.
+            // Match their depth only when the waypoint is near their position.
+            const intermediate = scale < 1;
             const target = { x: position.x + (owner.position.x - position.x) * scale,
                 z: position.z + (owner.position.z - position.z) * scale,
-                y: approachBank ? position.y : Math.max(owner.position.y, position.y - 2) };
+                y: intermediate ? position.y : Math.max(owner.position.y, position.y - 2) };
             this.plan = planWaterRoute(bot, { target, range: Math.max(0, (scale < 1 ? 1 : range) - 0.5),
-                heightTolerance: approachBank ? 1.25 : 0.7, maxNodes: 2000 });
+                heightTolerance: intermediate ? 1.25 : 0.7, maxNodes: 2000 });
             this.requestedTarget = target;
             this.plannedOwner = owner.position.clone(); this.plannedAt = now;
             if (stalled) { this.progress = position.clone(); this.progressAt = now; }
@@ -69,6 +71,7 @@ export class SwimFollow {
             // pathfinder goal underwater when no safe body-sized path exists.
             clearWaterControls(bot);
             if (!isInWater(bot, position)) { this.active = false; return false; }
+            if (headInWater(bot)) ctx.hazardEscape?.requestAirReturn?.();
             bot.setControlState?.('jump', headInWater(bot));
             return true;
         }

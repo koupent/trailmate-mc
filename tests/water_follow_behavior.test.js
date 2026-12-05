@@ -8,6 +8,16 @@ const distance = point => Math.hypot(point.x - point.owner.x, point.z - point.ow
 const travel = points => points.slice(1).reduce((sum, point, index) => sum
     + Math.hypot(point.x - points[index].x, point.z - points[index].z), 0);
 
+it('closes a long horizontal gap in water when the owner is above reachable water depth', async () => {
+    const sim = new WaterSimulation('deep-dive', {
+        initialBotPosition: [2.5, 8.8, 0.5],
+        ownerMotion: () => ({ x: 19.5, y: 14, z: 0.5 })
+    });
+    await sim.step(240);
+    assert.ok(sim.bot.entity.position.x >= 10.5, 'the player height must not block the intermediate swim');
+    assert.equal(sim.drowningDamage, 0);
+});
+
 it('dives toward an owner directly beneath without drifting sideways, then repeats after taking air', async () => {
     const sim = new WaterSimulation('deep-dive', {
         initialBotPosition: [8.5, 8.8, 0.5],

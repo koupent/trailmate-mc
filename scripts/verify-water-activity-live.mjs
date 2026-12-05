@@ -13,8 +13,10 @@ import { DEFAULT_COMPANION } from '../src/config.ts';
 import { waterActivityLog } from '../src/diagnostics/WaterActivityLog.js';
 
 const { values } = parseArgs({ options: { jar: { type: 'string' }, eula: { type: 'string' }, output: { type: 'string' },
-    'follow-cycle': { type: 'boolean' } } });
+    'follow-cycle': { type: 'boolean' }, 'surface-defense': { type: 'boolean' } } });
 const followCycle = values['follow-cycle'];
+const surfaceDefense = values['surface-defense'];
+if (followCycle && surfaceDefense) throw new Error('Choose one verification scenario.');
 if (!values.jar || !values.eula || !values.output) throw new Error('Required: --jar server.jar --eula accepted/eula.txt --output NEW_DIRECTORY');
 const eula = await readFile(values.eula, 'utf8');
 if (!/^\s*eula\s*=\s*true\s*$/m.test(eula)) throw new Error('An existing EULA acceptance is required.');
@@ -93,7 +95,17 @@ try {
             summoned = true;
             const p = host.bot.entity.position;
             host.waterActivity.event('verification_marker', { fixture: 'summon_drowned' });
-            command(`summon minecraft:drowned ${p.x + 1.3} ${p.y} ${p.z} {PersistenceRequired:1b}`);
+            if (surfaceDefense) {
+                command('tp WaterLogBot 11.5 79 0.5');
+                // Hold the actors in melee range to isolate recovery ownership
+                // from the separate question of closing on a moving attacker.
+                command('attribute WaterLogBot minecraft:knockback_resistance base set 1');
+                command('summon minecraft:drowned 12.75 78.6 0.5 {NoAI:1b,NoGravity:1b,PersistenceRequired:1b}');
+                command('damage WaterLogBot 14 minecraft:mob_attack by @e[type=minecraft:drowned,limit=1]');
+                injectedDamage = true;
+            } else {
+                command(`summon minecraft:drowned ${p.x + 1.3} ${p.y} ${p.z} {PersistenceRequired:1b}`);
+            }
         }
         if (!followCycle && elapsed > 10000 && !injectedDamage && host.bot.health > 3) {
             injectedDamage = true;
@@ -116,21 +128,35 @@ try {
         [event, records.filter(record => record.event === event).length]));
     assert.ok(samples.length >= 80, `too few live samples: ${samples.length}`);
     assert.ok(samples.some(sample => sample.water.head && Number.isFinite(sample.oxygen)), 'actual server oxygen must be observed');
-    if (followCycle) {
+    if (surfaceDefense) {
+        const hit = records.find(record => record.event === 'health_loss' && record.context?.health <= 8);
+        assert.ok(hit, 'the controlled drowned hit must trigger low-health recovery');
+        const attack = records.find(record => record.event === 'attack_attempt' && record.at >= hit.at
+            && record.at < hit.at + 2500 && record.target?.name === 'drowned');
+        assert.ok(attack, 'must strike the drowned during the recovery window');
+        const recovery = samples.find(sample => sample.at >= hit.at && sample.at < attack.at + 500
+            && sample.navigation?.reason === 'low-vitals' && sample.navigation.phase === 'recovering'
+            && sample.oxygen === 20 && !sample.water.head);
+        assert.ok(recovery, 'must retain breathable recovery during the strike');
+        report = { surfaceDefenseVerified: true, events, healthAfterControlledHit: hit.context.health,
+            strikeDelayMs: attack.at - hit.at };
+    } else if (followCycle) {
         const playerReached = sample => sample.water.head && sample.navigation?.phase === 'following'
             && sample.ownerDistance <= 4 && Math.abs(sample.position.y - sample.owner.position.y) <= 1.2;
         const dive = samples.findIndex(playerReached);
         const returning = samples.findIndex((sample, index) => index > dive && sample.navigation?.phase === 'returning');
-        const recovery = samples.findIndex((sample, index) => index > returning && sample.navigation?.phase === 'recovering'
-            && !sample.water.head && sample.oxygen === 20);
-        const redive = samples.findIndex((sample, index) => index > recovery && playerReached(sample));
-        assert.ok(dive >= 0 && returning > dive && recovery > returning && redive > recovery,
-            `expected dive, return, recovery, re-dive: ${[dive, returning, recovery, redive]}`);
+        const recovery = samples.findIndex((sample, index) => index > returning
+            && sample.navigation?.phase === 'recovering' && !sample.water.head);
+        // The controller can resume follow in the same tick as the air reaches 20.
+        const full = samples.findIndex((sample, index) => index > recovery && !sample.water.head && sample.oxygen === 20);
+        const redive = samples.findIndex((sample, index) => index > full && playerReached(sample));
+        assert.ok(dive >= 0 && returning > dive && recovery > returning && full > recovery && redive > full,
+            `expected dive, return, recovery, full air, re-dive: ${[dive, returning, recovery, full, redive]}`);
         assert.equal(events.death ?? 0, 0);
         assert.ok(samples.every(sample => sample.health === 20), 'air cycle must not cost health');
         report = { followCycleVerified: true, minecraftVersion: '1.21.6', samples: samples.length, events,
             stages: { dive: samples[dive].at, returning: samples[returning].at,
-                recovery: samples[recovery].at, redive: samples[redive].at },
+                recovery: samples[recovery].at, full: samples[full].at, redive: samples[redive].at },
             minOxygen: Math.min(...samples.filter(sample => Number.isFinite(sample.oxygen)).map(sample => sample.oxygen)) };
     } else {
         assert.ok(samples.some(sample => sample.nearby.some(entity => entity.name === 'drowned')), 'drowned must appear in observations');
