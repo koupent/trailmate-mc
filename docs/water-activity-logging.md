@@ -64,3 +64,16 @@ node --import tsx scripts/verify-water-activity-live.mjs \
 Bot・プレイヤー役・ドラウンドを用意し、実際の水中の状態・ダメージ通知・攻撃呼出・操作変更が記録されたことを検査します。サーバーコマンドによる2ダメージも検証用の印を付けて発生させます。自然な敵AIによる攻撃とこの注入を混同しません。
 
 `recorderVerified=true`は採取機能の検証結果であり、泳ぎ・追従・戦闘の合格ではありません。`gameplayAccepted`はfalseです。実際のサーバーで死亡した記録も保持し、採取成功を動作改善済みと説明しません。
+
+## 同じ場面をMinecraftと箱庭で照合する
+
+`--follow-cycle` は実サーバー上で潜水、浮上、酸素回復、再潜水を検証します。専用マーカーに初回の判断直前の状態と水槽の地形を保存します。次のコマンドは、その地形と観測したプレイヤーの位置を同じ判断コードを使う箱庭に入力します。出力の `firstSustained` に、座標、酸素、水没判定、状態、操作入力の差が3標本続いた最初の時刻が出ます。`samePositionProbe` は、実測座標を箱庭でも調べ、Botが別の座標へ動いたことによる差と区別します。
+
+```sh
+node --import tsx scripts/verify-water-activity-live.mjs --follow-cycle \
+  --jar /path/server.jar --eula /path/eula.txt --output data/water-reference
+node --import tsx scripts/compare-water-reference.mjs \
+  data/water-reference/water-activity.jsonl data/water-reference/comparison.json
+```
+
+再生するプレイヤーの位置には約250msの標本間隔があり、箱庭は最新の標本を次の標本まで保持します。時刻はマーカーからの経過時間を50ms単位に丸めて照合します。この比較の対象は既知の水槽での追従です。任意のワールドの地形や未観測の操作、敵AIはログから復元できません。差分は原因の候補を調べる資料で、全標本の一致を合格条件にはしていません。

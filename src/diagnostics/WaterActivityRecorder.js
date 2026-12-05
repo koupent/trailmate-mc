@@ -180,6 +180,7 @@ export class WaterActivityRecorder {
             dimension: bot.game?.dimension ?? null,
             water: { body: bodyInWater(bot), head: headInWater(bot), physics: bot.entity?.isInWater ?? null },
             physics: { onGround: bot.entity?.onGround, collidedHorizontally: bot.entity?.isCollidedHorizontally,
+                yaw: number(bot.entity?.yaw), pitch: number(bot.entity?.pitch),
                 collidedVertically: bot.entity?.isCollidedVertically, eyeHeight: number(bot.entity?.eyeHeight),
                 height: number(bot.entity?.height), width: number(bot.entity?.width) },
             owner: entity(owner), ownerDistance: number(distance(owner?.position, position)),

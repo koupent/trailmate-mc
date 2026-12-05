@@ -120,6 +120,15 @@ export class WaterSimulation {
     }
 
     buildStage() {
+        if (this.options.blockRegions) {
+            for (const { from, to, block } of this.options.blockRegions) {
+                for (let x = from[0]; x <= to[0]; x++)
+                    for (let y = from[1]; y <= to[1]; y++)
+                        for (let z = from[2]; z <= to[2]; z++)
+                            this.blocks.set(`${x},${y},${z}`, block);
+            }
+            return;
+        }
         const depth = this.scenario.depth;
         const set = (x, y, z, name) => this.blocks.set(`${x},${y},${z}`, name);
         for (let x = -8; x <= 25; x++) for (let z = -5; z <= 5; z++) {

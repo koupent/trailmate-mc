@@ -11,6 +11,7 @@ import mineflayer from 'mineflayer';
 import { bootHost } from '../src/host/BotHost.ts';
 import { DEFAULT_COMPANION } from '../src/config.ts';
 import { waterActivityLog } from '../src/diagnostics/WaterActivityLog.js';
+import { WATER_REFERENCE_REGIONS } from '../src/simulator/waterReferenceFixture.js';
 
 const { values } = parseArgs({ options: { jar: { type: 'string' }, eula: { type: 'string' }, output: { type: 'string' },
     'follow-cycle': { type: 'boolean' }, 'surface-defense': { type: 'boolean' } } });
@@ -59,8 +60,9 @@ let report;
 try {
     await until(() => ready, 120000);
     for (const text of ['gamerule doMobSpawning false', 'gamerule doDaylightCycle false', 'time set midnight',
-        'forceload add -16 -16 32 16', 'fill -3 62 -4 24 79 4 stone',
-        'fill 0 72 -3 20 79 3 water']) command(text);
+        'forceload add -16 -16 32 16',
+        ...WATER_REFERENCE_REGIONS.map(({ from, to, block }) => `fill ${from.join(' ')} ${to.join(' ')} ${block}`)
+    ]) command(text);
     owner = mineflayer.createBot({ host: '127.0.0.1', port, username: 'WaterLogOwner', auth: 'offline', version: '1.21.6' });
     owner.on('error', error => { failure = error; });
     await until(() => owner.entity && owner.game);
@@ -83,7 +85,17 @@ try {
         const atSurface = once(host.bot, 'forcedMove', { signal: AbortSignal.timeout(10000) });
         command('tp WaterLogBot 11.5 79 0.5');
         await atSurface;
-        host.waterActivity.event('verification_marker', { fixture: 'follow_cycle_start' });
+        const manager = host.companion.manager;
+        const tick = manager.tick;
+        manager.tick = function (...args) {
+            if (!this._busy) {
+                this.tick = tick;
+                host.waterActivity.event('verification_marker', { fixture: 'follow_cycle_start',
+                    regions: WATER_REFERENCE_REGIONS, initial: host.waterActivity.snapshot(),
+                    initialAirTicks: host.bot.entity.metadata?.[1] ?? null });
+            }
+            return tick.apply(this, args);
+        };
     }
     host.companion.manager.resume();
     const started = Date.now();
