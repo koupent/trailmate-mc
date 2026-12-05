@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -11,9 +11,10 @@ import mineflayer from 'mineflayer';
 import { bootHost } from '../src/host/BotHost.ts';
 import { DEFAULT_COMPANION } from '../src/config.ts';
 import { waterActivityLog } from '../src/diagnostics/WaterActivityLog.js';
+import { WATER_REFERENCE_REGIONS } from '../src/simulator/waterReferenceFixture.js';
 
 const { values } = parseArgs({ options: { jar: { type: 'string' }, eula: { type: 'string' }, output: { type: 'string' },
-    'follow-cycle': { type: 'boolean' }, 'surface-defense': { type: 'boolean' } } });
+    'follow-cycle': { type: 'boolean' }, 'surface-defense': { type: 'boolean' }, 'proxy-jar': { type: 'string' } } });
 const followCycle = values['follow-cycle'];
 const surfaceDefense = values['surface-defense'];
 if (followCycle && surfaceDefense) throw new Error('Choose one verification scenario.');
@@ -25,11 +26,14 @@ waterActivityLog.directory = path.join(output, 'rotated');
 waterActivityLog.setMode('auto');
 const working = await mkdtemp(path.join(tmpdir(), 'water-log-server-'));
 await writeFile(path.join(working, 'eula.txt'), eula);
-const port = await new Promise(resolve => {
-    const probe = createServer(); probe.listen(0, '127.0.0.1', () => {
+const freePort = () => new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
         const port = probe.address().port; probe.close(() => resolve(port));
     });
 });
+const port = await freePort();
 await writeFile(path.join(working, 'server.properties'), [
     'server-ip=127.0.0.1', `server-port=${port}`, 'online-mode=false', 'spawn-protection=0',
     'level-type=minecraft:flat', 'generate-structures=false', 'difficulty=normal',
@@ -55,16 +59,46 @@ async function until(predicate, timeout = 30000) {
     }
 }
 const command = text => server.stdin.write(`${text}\n`);
-let report;
+let report, proxy;
+const proxyLogs = [];
+async function startProxy(jar) {
+    const proxyPort = await freePort();
+    const proxyDir = path.join(working, 'via');
+    await mkdir(proxyDir);
+    await writeFile(path.join(proxyDir, 'viaproxy.yml'), [
+        'bind-address: 127.0.0.1:' + proxyPort, 'target-address: 127.0.0.1:' + port,
+        'target-version: 1.21.6', 'proxy-online-mode: false', 'auth-method: NONE'
+    ].join('\n'));
+    proxy = spawn('java', ['-Xmx512M', '-jar', path.resolve(jar),
+        'config', 'viaproxy.yml'], { cwd: proxyDir });
+    proxy.on('error', error => { failure = error; });
+    proxy.on('exit', code => { if (!stopping) failure = new Error('ViaProxy exited early: ' + code); });
+    for (const stream of [proxy.stdout, proxy.stderr]) stream.on('data', buffer => proxyLogs.push(String(buffer)));
+    const deadline = Date.now() + 40000;
+    while (true) {
+        if (failure) throw failure;
+        const connected = await new Promise(resolve => {
+            const socket = createConnection(proxyPort, '127.0.0.1');
+            socket.once('connect', () => { socket.destroy(); resolve(true); });
+            socket.once('error', () => resolve(false));
+        });
+        if (connected) break;
+        if (Date.now() > deadline) throw new Error('ViaProxy failed to listen');
+        await delay(250);
+    }
+    return proxyPort;
+}
 try {
     await until(() => ready, 120000);
     for (const text of ['gamerule doMobSpawning false', 'gamerule doDaylightCycle false', 'time set midnight',
-        'forceload add -16 -16 32 16', 'fill -3 62 -4 24 79 4 stone',
-        'fill 0 72 -3 20 79 3 water']) command(text);
+        'forceload add -16 -16 32 16',
+        ...WATER_REFERENCE_REGIONS.map(({ from, to, block }) => `fill ${from.join(' ')} ${to.join(' ')} ${block}`)
+    ]) command(text);
+    const botPort = values['proxy-jar'] ? await startProxy(values['proxy-jar']) : port;
     owner = mineflayer.createBot({ host: '127.0.0.1', port, username: 'WaterLogOwner', auth: 'offline', version: '1.21.6' });
     owner.on('error', error => { failure = error; });
     await until(() => owner.entity && owner.game);
-    host = await bootHost({ host: '127.0.0.1', port, auth: 'offline', botName: 'WaterLogBot',
+    host = await bootHost({ host: '127.0.0.1', port: botPort, auth: 'offline', botName: 'WaterLogBot',
         minecraft_version: '1.21.6', language: 'ja', chat_ingame: false,
         companion: { ...DEFAULT_COMPANION,
             chat: { ...DEFAULT_COMPANION.chat, enabled: false }, owner_work: { enabled: false },
@@ -83,7 +117,18 @@ try {
         const atSurface = once(host.bot, 'forcedMove', { signal: AbortSignal.timeout(10000) });
         command('tp WaterLogBot 11.5 79 0.5');
         await atSurface;
-        host.waterActivity.event('verification_marker', { fixture: 'follow_cycle_start' });
+        const manager = host.companion.manager;
+        const tick = manager.tick;
+        manager.tick = function (...args) {
+            if (!this._busy) {
+                this.tick = tick;
+                host.waterActivity.event('verification_marker', { fixture: 'follow_cycle_start',
+                    regions: WATER_REFERENCE_REGIONS, initial: host.waterActivity.snapshot(),
+                    initialAirTicks: host.bot.entity.metadata?.[1] ?? null,
+                    connection: values['proxy-jar'] ? 'ViaProxy' : 'direct' });
+            }
+            return tick.apply(this, args);
+        };
     }
     host.companion.manager.resume();
     const started = Date.now();
@@ -177,12 +222,14 @@ finally {
     stopping = true;
     if (host) { clearInterval(host.companion?._interval); host.waterActivity?.close(); host.bot.quit(); }
     owner?.quit();
+    proxy?.kill();
     if (!exited) {
         command('stop');
         const deadline = Date.now() + 15000;
         while (!exited && Date.now() < deadline) await delay(100);
         if (!exited) server.kill();
     }
+    if (proxyLogs.length) await writeFile(path.join(output, 'viaproxy.log'), proxyLogs.join(''));
     await writeFile(path.join(output, 'server.log'), serverLogs.join(''));
     await writeFile(path.join(output, 'result.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report, null, 2));
